@@ -231,13 +231,13 @@ mutation latency.
 
 **Tasks:**
 
-- [ ] Store editable block text with `ropey`.
-- [ ] Map mouse clicks from viewport coordinates to block/line/grapheme caret
+- [x] Store editable block text with `ropey`.
+- [x] Map mouse clicks from viewport coordinates to block/line/grapheme caret
   positions.
-- [ ] Render caret position from layout state.
-- [ ] Handle normal text input, backspace, delete, and enter.
-- [ ] Invalidate and recompute only affected layout regions where practical.
-- [ ] Keep scroll position stable while editing.
+- [x] Render caret position from layout state.
+- [x] Handle normal text input, backspace, delete, and enter.
+- [x] Invalidate and recompute only affected layout regions where practical.
+- [x] Keep scroll position stable while editing.
 
 **Verification:**
 
@@ -247,7 +247,9 @@ mutation latency.
 - `cargo test`
 - `cargo run --release`
 
-**Status:** Not started.
+**Status:** Complete for the first editing pass. Layout recompute is
+whole-document after edits until the experiment demonstrates that localized
+invalidation is necessary.
 
 ### Milestone 5: Selection and Script Switching
 
@@ -326,6 +328,12 @@ weaknesses.
   calculation into a Bevy-independent `layout` module. The Bevy app now renders
   through a fixed pool of 72 text entities and updates only the visible
   line-window plus overscan in response to scroll state.
+- 2026-05-23: Milestone 4 added a document editing API, click-to-caret hit
+  testing from layout ranges, keyboard text input, Backspace/Delete, Enter block
+  splitting, ArrowLeft/ArrowRight movement, and a Bevy-rendered caret. Edits
+  currently trigger a whole-document layout rebuild; this is intentionally
+  simple for the first latency test and is a future optimization point if large
+  scripts stutter during manual runtime testing.
 
 ## Commit Cadence Notes
 
@@ -378,11 +386,14 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 1 project shell.
 - Milestone 2 first read-only Fountain viewer slice.
 - Milestone 3 layout cache and virtualized renderer slice.
+- Milestone 4 first editing pass.
 
 ### Deviations
 
 - Milestone 2: `Unknown` block output is deferred; ambiguous lines currently
   fall back to `Action` to keep converted PDF fixtures readable.
+- Milestone 4: localized layout invalidation is deferred; the current editor
+  recomputes the full layout after edits.
 
 ### Follow-Ups
 
@@ -403,6 +414,9 @@ parser, and renderer workstreams with non-overlapping write sets.
   `experiments/bevy-text-editor-018/`; parser/document/layout coverage
   currently has eight unit tests. Manual scroll profiling remains blocked in
   this command environment by the missing X display noted above.
+- Milestone 4: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
+  `experiments/bevy-text-editor-018/`; parser/document/layout coverage
+  currently has twelve unit tests.
 
 ### Traceability Links
 

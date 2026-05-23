@@ -54,6 +54,8 @@ pub struct LaidOutLine {
     pub block_index: usize,
     pub kind: BlockKind,
     pub text: String,
+    pub char_start: usize,
+    pub char_end: usize,
     pub x: f32,
     pub y: f32,
     pub line_height: f32,
@@ -85,11 +87,13 @@ pub fn layout_document(document: &Document) -> LayoutCache {
         }
 
         let style = style_for_kind(block.kind);
-        for text in wrap_text(&block.plain_text(), style.max_chars) {
+        for wrapped in wrap_text(&block.plain_text(), style.max_chars) {
             lines.push(LaidOutLine {
                 block_index,
                 kind: block.kind,
-                text,
+                text: wrapped.text,
+                char_start: wrapped.char_start,
+                char_end: wrapped.char_end,
                 x: style.indent_px,
                 y,
                 line_height: style.line_height,
@@ -155,31 +159,60 @@ fn style_for_kind(kind: BlockKind) -> BlockLayoutStyle {
     }
 }
 
-fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
+struct WrappedLine {
+    text: String,
+    char_start: usize,
+    char_end: usize,
+}
+
+fn wrap_text(text: &str, max_chars: usize) -> Vec<WrappedLine> {
     let mut lines = Vec::new();
     let mut current = String::new();
+    let mut current_start = 0usize;
+    let mut current_end = 0usize;
+    let mut cursor = 0usize;
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    for word in text.split_whitespace() {
+    for word in normalized.split(' ') {
+        let word_start = cursor;
+        let word_len = word.chars().count();
+        let word_end = word_start + word_len;
         let separator = usize::from(!current.is_empty());
         if !current.is_empty()
             && current.chars().count() + separator + word.chars().count() > max_chars
         {
-            lines.push(current);
+            lines.push(WrappedLine {
+                text: current,
+                char_start: current_start,
+                char_end: current_end,
+            });
             current = String::new();
         }
 
-        if !current.is_empty() {
+        if current.is_empty() {
+            current_start = word_start;
+        } else {
             current.push(' ');
         }
         current.push_str(word);
+        current_end = word_end;
+        cursor = word_end + 1;
     }
 
     if !current.is_empty() {
-        lines.push(current);
+        lines.push(WrappedLine {
+            text: current,
+            char_start: current_start,
+            char_end: current_end,
+        });
     }
 
     if lines.is_empty() {
-        lines.push(String::new());
+        lines.push(WrappedLine {
+            text: String::new(),
+            char_start: 0,
+            char_end: 0,
+        });
     }
 
     lines
@@ -235,5 +268,18 @@ mod tests {
 
         assert!(range.start <= 1);
         assert!(range.end >= 4);
+    }
+
+    #[test]
+    fn test_layout_line_records_character_ranges() {
+        let document = Document::new(
+            "fixture",
+            vec![Block::new(BlockKind::Action, "alpha beta gamma")],
+        );
+
+        let layout = layout_document(&document);
+
+        assert_eq!(layout.lines[0].char_start, 0);
+        assert_eq!(layout.lines[0].char_end, 16);
     }
 }

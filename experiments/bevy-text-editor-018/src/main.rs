@@ -6,9 +6,11 @@ mod layout;
 
 use std::{fs, path::PathBuf, time::Instant};
 
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use document::{BlockKind, Document};
+use bevy::window::PrimaryWindow;
+use document::{BlockKind, Document, TextPosition};
 use fountain::{parse_fountain, source_name_from_path};
 use layout::{LayoutCache, layout_document};
 
@@ -19,6 +21,8 @@ const VIEWPORT_TOP_Y: f32 = 230.0;
 const VIEWPORT_HEIGHT: f32 = 540.0;
 const LINE_POOL_SIZE: usize = 72;
 const OVERSCAN_LINES: usize = 8;
+const CARET_WIDTH: f32 = 2.0;
+const CARET_CHAR_WIDTH: f32 = 9.6;
 
 #[derive(Resource, Debug, Clone)]
 struct FixturePaths {
@@ -42,6 +46,9 @@ struct DocumentLineSlot {
     slot: usize,
 }
 
+#[derive(Component)]
+struct CaretMarker;
+
 #[derive(Resource)]
 struct LoadedDocument {
     document: Document,
@@ -64,6 +71,12 @@ impl ViewportState {
         let max_scroll = (total_height - self.height).max(0.0);
         self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, max_scroll);
     }
+}
+
+#[derive(Resource)]
+struct EditorState {
+    caret: TextPosition,
+    layout_dirty: bool,
 }
 
 #[derive(Resource, Default)]
@@ -91,7 +104,16 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (handle_scroll, update_rendered_lines, update_metrics).chain(),
+            (
+                handle_scroll,
+                handle_pointer_click,
+                handle_keyboard_input,
+                refresh_layout_if_dirty,
+                update_rendered_lines,
+                update_caret_marker,
+                update_metrics,
+            )
+                .chain(),
         )
         .run();
 }
@@ -104,6 +126,10 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
     let total_blocks = document.block_count();
     let total_lines = layout_cache.lines.len();
+    let initial_caret = document.first_editable_position().unwrap_or(TextPosition {
+        block_index: 0,
+        char_index: 0,
+    });
 
     commands.spawn((
         Text2d::new("Eidetic Bevy Text Editor Experiment"),
@@ -128,6 +154,7 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     ));
 
     spawn_line_pool(&mut commands);
+    spawn_caret(&mut commands);
 
     commands.spawn((
         Text2d::new("metrics pending"),
@@ -146,6 +173,10 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     commands.insert_resource(ViewportState {
         scroll_y: 0.0,
         height: VIEWPORT_HEIGHT,
+    });
+    commands.insert_resource(EditorState {
+        caret: initial_caret,
+        layout_dirty: false,
     });
     commands.insert_resource(RenderMetrics {
         total_blocks,
@@ -195,6 +226,15 @@ fn spawn_line_pool(commands: &mut Commands) {
     }
 }
 
+fn spawn_caret(commands: &mut Commands) {
+    commands.spawn((
+        Sprite::from_color(Color::srgb(0.58, 0.95, 0.76), Vec2::new(CARET_WIDTH, 18.0)),
+        CaretMarker,
+        Visibility::Hidden,
+        Transform::from_xyz(VIEWPORT_LEFT_X, VIEWPORT_TOP_Y, 2.0),
+    ));
+}
+
 fn font_size_for_kind(kind: BlockKind) -> f32 {
     match kind {
         BlockKind::SceneHeading | BlockKind::Character | BlockKind::Transition => 16.5,
@@ -211,6 +251,103 @@ fn color_for_kind(kind: BlockKind) -> TextColor {
         _ => Color::srgb(0.82, 0.84, 0.82),
     };
     TextColor(color)
+}
+
+fn handle_pointer_click(
+    mouse_buttons: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    layout: Res<LayoutResource>,
+    viewport: Res<ViewportState>,
+    mut editor: ResMut<EditorState>,
+) {
+    if !mouse_buttons.just_pressed(MouseButton::Left) {
+        return;
+    }
+
+    let Some(cursor_position) = window.cursor_position() else {
+        return;
+    };
+
+    let world_x = cursor_position.x - (window.width() * 0.5);
+    let world_y = (window.height() * 0.5) - cursor_position.y;
+    if let Some(position) = hit_test_text_position(&layout.cache, &viewport, world_x, world_y) {
+        editor.caret = position;
+    }
+}
+
+fn hit_test_text_position(
+    layout: &LayoutCache,
+    viewport: &ViewportState,
+    world_x: f32,
+    world_y: f32,
+) -> Option<TextPosition> {
+    let document_y = viewport.scroll_y + (VIEWPORT_TOP_Y - world_y);
+    let line = layout
+        .lines
+        .iter()
+        .find(|line| document_y >= line.y && document_y <= line.y + line.line_height)?;
+
+    let local_x = (world_x - (VIEWPORT_LEFT_X + line.x)).max(0.0);
+    let column = (local_x / CARET_CHAR_WIDTH).round().max(0.0) as usize;
+
+    Some(TextPosition {
+        block_index: line.block_index,
+        char_index: (line.char_start + column).min(line.char_end),
+    })
+}
+
+fn handle_keyboard_input(
+    mut keyboard_input_reader: MessageReader<KeyboardInput>,
+    mut document: ResMut<LoadedDocument>,
+    mut editor: ResMut<EditorState>,
+) {
+    for keyboard_input in keyboard_input_reader.read() {
+        if !keyboard_input.state.is_pressed() {
+            continue;
+        }
+
+        match (&keyboard_input.logical_key, &keyboard_input.text) {
+            (Key::ArrowLeft, _) => {
+                editor.caret = document.document.move_left(editor.caret);
+            }
+            (Key::ArrowRight, _) => {
+                editor.caret = document.document.move_right(editor.caret);
+            }
+            (Key::Home, _) | (Key::End, _) | (Key::PageDown, _) | (Key::PageUp, _) => {}
+            (Key::Backspace, _) => {
+                editor.caret = document.document.delete_backward(editor.caret);
+                editor.layout_dirty = true;
+            }
+            (Key::Delete, _) => {
+                editor.caret = document.document.delete_forward(editor.caret);
+                editor.layout_dirty = true;
+            }
+            (Key::Enter, _) => {
+                editor.caret = document.document.split_block(editor.caret);
+                editor.layout_dirty = true;
+            }
+            (_, Some(inserted_text)) if inserted_text.chars().all(is_printable_char) => {
+                editor.caret = document.document.insert_text(editor.caret, inserted_text);
+                editor.layout_dirty = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn refresh_layout_if_dirty(
+    mut editor: ResMut<EditorState>,
+    document: Res<LoadedDocument>,
+    mut layout: ResMut<LayoutResource>,
+) {
+    if !editor.layout_dirty {
+        return;
+    }
+
+    let started = Instant::now();
+    layout.cache = layout_document(&document.document);
+    layout.layout_ms = started.elapsed().as_secs_f64() * 1000.0;
+    editor.layout_dirty = false;
 }
 
 fn handle_scroll(
@@ -285,6 +422,56 @@ fn update_rendered_lines(
     metrics.render_update_ms = started.elapsed().as_secs_f64() * 1000.0;
 }
 
+fn update_caret_marker(
+    layout: Res<LayoutResource>,
+    viewport: Res<ViewportState>,
+    editor: Res<EditorState>,
+    marker: Single<(&mut Transform, &mut Sprite, &mut Visibility), With<CaretMarker>>,
+) {
+    let (mut transform, mut sprite, mut visibility) = marker.into_inner();
+    let Some((x, y, height)) = caret_screen_position(&layout.cache, &viewport, editor.caret) else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+
+    if !(VIEWPORT_TOP_Y - viewport.height..=VIEWPORT_TOP_Y).contains(&y) {
+        *visibility = Visibility::Hidden;
+        return;
+    }
+
+    transform.translation.x = x;
+    transform.translation.y = y - (height * 0.5);
+    transform.translation.z = 2.0;
+    sprite.custom_size = Some(Vec2::new(CARET_WIDTH, height));
+    *visibility = Visibility::Visible;
+}
+
+fn caret_screen_position(
+    layout: &LayoutCache,
+    viewport: &ViewportState,
+    caret: TextPosition,
+) -> Option<(f32, f32, f32)> {
+    let line = layout
+        .lines
+        .iter()
+        .filter(|line| line.block_index == caret.block_index)
+        .find(|line| caret.char_index >= line.char_start && caret.char_index <= line.char_end)
+        .or_else(|| {
+            layout
+                .lines
+                .iter()
+                .rev()
+                .find(|line| line.block_index == caret.block_index)
+        })?;
+
+    let column = caret.char_index.saturating_sub(line.char_start);
+    Some((
+        VIEWPORT_LEFT_X + line.x + (column as f32 * CARET_CHAR_WIDTH),
+        VIEWPORT_TOP_Y - (line.y - viewport.scroll_y),
+        line.line_height,
+    ))
+}
+
 fn update_metrics(
     time: Res<Time>,
     render_metrics: Res<RenderMetrics>,
@@ -299,7 +486,7 @@ fn update_metrics(
     };
     let mut metrics = metrics.into_inner();
     metrics.0 = format!(
-        "frame: {delta_ms:.2} ms | approx fps: {fps:.1}\nscroll: {:.0}px | blocks: {} | lines: {} | visible: {} | entities: {}\nlayout: {:.2} ms | render update: {:.2} ms",
+        "frame: {delta_ms:.2} ms | approx fps: {fps:.1}\nscroll: {:.0}px | blocks: {} | lines: {} | visible: {} | entities: {}\nlayout: {:.2} ms | render update: {:.2} ms\nclick to place caret; type, Backspace/Delete, Enter, ArrowLeft/ArrowRight",
         viewport.scroll_y,
         render_metrics.total_blocks,
         render_metrics.total_lines,
@@ -308,6 +495,14 @@ fn update_metrics(
         render_metrics.layout_ms,
         render_metrics.render_update_ms,
     );
+}
+
+fn is_printable_char(chr: char) -> bool {
+    let is_private_use = ('\u{e000}'..='\u{f8ff}').contains(&chr)
+        || ('\u{f0000}'..='\u{ffffd}').contains(&chr)
+        || ('\u{100000}'..='\u{10fffd}').contains(&chr);
+
+    !is_private_use && !chr.is_ascii_control()
 }
 
 const SAMPLE_FOUNTAIN: &str = r#"Title: Built-in Sample
