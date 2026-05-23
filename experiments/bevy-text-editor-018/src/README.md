@@ -10,6 +10,7 @@ and experiment-local implementation modules.
 | File/Folder | Description |
 | ----------- | ----------- |
 | `document.rs` | Experiment-local semantic document model for screenplay/prose blocks. |
+| `fixtures.rs` | Local screenplay discovery and generated stress fixture sources. |
 | `fountain.rs` | Conservative Fountain loader for local screenplay fixtures. |
 | `layout.rs` | Bevy-independent screenplay line layout, wrapping, and visible range calculation. |
 | `main.rs` | Bevy app entry point, window setup, and initial debug text surface. |
@@ -54,7 +55,8 @@ plain Rust modules as each vertical slice lands.
 
 ## Dependencies
 
-**Internal:** `document.rs` owns semantic blocks; `fountain.rs` owns fixture
+**Internal:** `document.rs` owns semantic blocks; `fixtures.rs` owns script
+library discovery and generated stress sources; `fountain.rs` owns fixture
 parsing into those blocks; `layout.rs` owns Bevy-independent visual line
 projection.
 

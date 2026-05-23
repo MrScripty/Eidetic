@@ -73,7 +73,8 @@ impl FountainParser {
     }
 
     fn push_line(&mut self, kind: BlockKind, line: String) {
-        let merge_with_previous = matches!(kind, BlockKind::Action | BlockKind::Dialogue)
+        let merge_with_previous = !self.previous_line_blank
+            && matches!(kind, BlockKind::Action | BlockKind::Dialogue)
             && self
                 .blocks
                 .last()
@@ -249,6 +250,27 @@ line of dialogue.
         assert_eq!(
             document.blocks[3].plain_text(),
             "This is the first line of dialogue."
+        );
+    }
+
+    #[test]
+    fn test_parse_fountain_keeps_blank_separated_action_blocks() {
+        let source = r#"INT. ROOM - DAY
+The first paragraph ends here.
+
+The second paragraph stays separate.
+"#;
+
+        let document = parse_fountain("fixture", source);
+
+        assert_eq!(document.blocks.len(), 3);
+        assert_eq!(
+            document.blocks[1].plain_text(),
+            "The first paragraph ends here."
+        );
+        assert_eq!(
+            document.blocks[2].plain_text(),
+            "The second paragraph stays separate."
         );
     }
 

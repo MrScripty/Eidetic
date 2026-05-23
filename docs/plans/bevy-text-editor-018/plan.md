@@ -258,11 +258,11 @@ weaknesses.
 
 **Tasks:**
 
-- [ ] Add drag selection inside the text viewport.
-- [ ] Add shift-arrow selection.
-- [ ] Render selection highlights behind text using Bevy primitives.
-- [ ] Support switching among current screenplay fixtures without restarting.
-- [ ] Add generated screenplay and novel stress fixtures.
+- [x] Add drag selection inside the text viewport.
+- [x] Add shift-arrow selection.
+- [x] Render selection highlights behind text using Bevy primitives.
+- [x] Support switching among current screenplay fixtures without restarting.
+- [x] Add generated screenplay and novel stress fixtures.
 
 **Verification:**
 
@@ -272,7 +272,7 @@ weaknesses.
 - `cargo test`
 - `cargo run --release`
 
-**Status:** Not started.
+**Status:** Complete.
 
 ### Milestone 6: Decision Report
 
@@ -334,6 +334,11 @@ weaknesses.
   currently trigger a whole-document layout rebuild; this is intentionally
   simple for the first latency test and is a future optimization point if large
   scripts stutter during manual runtime testing.
+- 2026-05-23: Milestone 5 added in-memory script switching with Tab/F1-F9,
+  generated screenplay and novel stress fixtures, drag selection, Shift+Arrow
+  selection, and Bevy sprite selection highlights. This slice also fixed a
+  Fountain parser bug where blank-line-separated action/prose paragraphs were
+  merged into one block, which hid generated novel stress size.
 
 ## Commit Cadence Notes
 
@@ -387,6 +392,7 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 2 first read-only Fountain viewer slice.
 - Milestone 3 layout cache and virtualized renderer slice.
 - Milestone 4 first editing pass.
+- Milestone 5 selection, script switching, and generated stress fixtures.
 
 ### Deviations
 
@@ -417,6 +423,9 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 4: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
   `experiments/bevy-text-editor-018/`; parser/document/layout coverage
   currently has twelve unit tests.
+- Milestone 5: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
+  `experiments/bevy-text-editor-018/`; parser/document/layout/fixture coverage
+  currently has fifteen unit tests.
 
 ### Traceability Links
 

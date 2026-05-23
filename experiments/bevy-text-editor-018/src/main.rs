@@ -1,17 +1,18 @@
 #![deny(unsafe_code)]
 
 mod document;
+mod fixtures;
 mod fountain;
 mod layout;
 
-use std::{fs, path::PathBuf, time::Instant};
+use std::{path::PathBuf, time::Instant};
 
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use document::{BlockKind, Document, TextPosition};
-use fountain::{parse_fountain, source_name_from_path};
+use fixtures::{ScriptLibrary, fallback_document};
 use layout::{LayoutCache, layout_document};
 
 const WINDOW_WIDTH: u32 = 1280;
@@ -23,6 +24,7 @@ const LINE_POOL_SIZE: usize = 72;
 const OVERSCAN_LINES: usize = 8;
 const CARET_WIDTH: f32 = 2.0;
 const CARET_CHAR_WIDTH: f32 = 9.6;
+const SELECTION_POOL_SIZE: usize = LINE_POOL_SIZE;
 
 #[derive(Resource, Debug, Clone)]
 struct FixturePaths {
@@ -42,6 +44,9 @@ impl Default for FixturePaths {
 struct MetricsText;
 
 #[derive(Component)]
+struct SourceHeaderText;
+
+#[derive(Component)]
 struct DocumentLineSlot {
     slot: usize,
 }
@@ -49,9 +54,24 @@ struct DocumentLineSlot {
 #[derive(Component)]
 struct CaretMarker;
 
+#[derive(Component)]
+struct SelectionMarkerSlot {
+    slot: usize,
+}
+
 #[derive(Resource)]
 struct LoadedDocument {
     document: Document,
+}
+
+#[derive(Resource)]
+struct ScriptLibraryState {
+    library: ScriptLibrary,
+}
+
+#[derive(Resource)]
+struct CurrentScript {
+    index: usize,
 }
 
 #[derive(Resource)]
@@ -76,7 +96,31 @@ impl ViewportState {
 #[derive(Resource)]
 struct EditorState {
     caret: TextPosition,
+    selection_anchor: Option<TextPosition>,
+    selection_focus: Option<TextPosition>,
+    dragging_selection: bool,
     layout_dirty: bool,
+}
+
+impl EditorState {
+    fn clear_selection(&mut self) {
+        self.selection_anchor = None;
+        self.selection_focus = None;
+        self.dragging_selection = false;
+    }
+
+    fn normalized_selection(&self) -> Option<(TextPosition, TextPosition)> {
+        let anchor = self.selection_anchor?;
+        let focus = self.selection_focus?;
+        if anchor == focus {
+            return None;
+        }
+        Some(if anchor <= focus {
+            (anchor, focus)
+        } else {
+            (focus, anchor)
+        })
+    }
 }
 
 #[derive(Resource, Default)]
@@ -106,10 +150,12 @@ fn main() {
             Update,
             (
                 handle_scroll,
+                handle_script_switch,
                 handle_pointer_click,
                 handle_keyboard_input,
                 refresh_layout_if_dirty,
                 update_rendered_lines,
+                update_selection_markers,
                 update_caret_marker,
                 update_metrics,
             )
@@ -120,7 +166,8 @@ fn main() {
 
 fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     commands.spawn(Camera2d);
-    let document = load_initial_document(&fixture_paths);
+    let script_library = ScriptLibrary::discover(fixture_paths.screenplays_dir.clone());
+    let document = script_library.load(0).unwrap_or_else(fallback_document);
     let layout_started = Instant::now();
     let layout_cache = layout_document(&document);
     let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
@@ -140,20 +187,23 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     ));
 
     commands.spawn((
-        Text2d::new(format!(
-            "Source: {}\nBlocks: {}\nFixture directory:\n{}",
-            document.source_name,
-            total_blocks,
-            fixture_paths.screenplays_dir.display()
+        Text2d::new(source_header_text(
+            &document,
+            &layout_cache,
+            &script_library,
+            0,
+            &fixture_paths,
         )),
         TextFont::from_font_size(17.0),
         TextColor(Color::srgb(0.68, 0.72, 0.76)),
         bevy::sprite::Anchor::TOP_LEFT,
         TextLayout::new_with_justify(Justify::Left),
+        SourceHeaderText,
         Transform::from_xyz(-590.0, 315.0, 0.0),
     ));
 
     spawn_line_pool(&mut commands);
+    spawn_selection_pool(&mut commands);
     spawn_caret(&mut commands);
 
     commands.spawn((
@@ -166,6 +216,10 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     ));
 
     commands.insert_resource(LoadedDocument { document });
+    commands.insert_resource(ScriptLibraryState {
+        library: script_library,
+    });
+    commands.insert_resource(CurrentScript { index: 0 });
     commands.insert_resource(LayoutResource {
         cache: layout_cache,
         layout_ms,
@@ -176,6 +230,9 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     });
     commands.insert_resource(EditorState {
         caret: initial_caret,
+        selection_anchor: None,
+        selection_focus: None,
+        dragging_selection: false,
         layout_dirty: false,
     });
     commands.insert_resource(RenderMetrics {
@@ -184,31 +241,6 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
         layout_ms,
         ..default()
     });
-}
-
-fn load_initial_document(fixture_paths: &FixturePaths) -> Document {
-    let Some(path) = first_fountain_fixture(&fixture_paths.screenplays_dir) else {
-        return parse_fountain("Built-in sample", SAMPLE_FOUNTAIN);
-    };
-
-    match fs::read_to_string(&path) {
-        Ok(source) => parse_fountain(source_name_from_path(&path), &source),
-        Err(_) => parse_fountain("Built-in sample", SAMPLE_FOUNTAIN),
-    }
-}
-
-fn first_fountain_fixture(dir: &PathBuf) -> Option<PathBuf> {
-    let mut entries = fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "fountain")
-        })
-        .collect::<Vec<_>>();
-    entries.sort();
-    entries.into_iter().next()
 }
 
 fn spawn_line_pool(commands: &mut Commands) {
@@ -233,6 +265,35 @@ fn spawn_caret(commands: &mut Commands) {
         Visibility::Hidden,
         Transform::from_xyz(VIEWPORT_LEFT_X, VIEWPORT_TOP_Y, 2.0),
     ));
+}
+
+fn spawn_selection_pool(commands: &mut Commands) {
+    for slot in 0..SELECTION_POOL_SIZE {
+        commands.spawn((
+            Sprite::from_color(Color::srgba(0.2, 0.45, 0.8, 0.35), Vec2::new(1.0, 18.0)),
+            SelectionMarkerSlot { slot },
+            Visibility::Hidden,
+            Transform::from_xyz(VIEWPORT_LEFT_X, VIEWPORT_TOP_Y, -1.0),
+        ));
+    }
+}
+
+fn source_header_text(
+    document: &Document,
+    layout: &LayoutCache,
+    library: &ScriptLibrary,
+    index: usize,
+    fixture_paths: &FixturePaths,
+) -> String {
+    format!(
+        "Source {} of {}: {}\nBlocks: {} | laid-out lines: {}\nFixture directory:\n{}",
+        index + 1,
+        library.len().max(1),
+        document.source_name,
+        document.block_count(),
+        layout.lines.len(),
+        fixture_paths.screenplays_dir.display()
+    )
 }
 
 fn font_size_for_kind(kind: BlockKind) -> f32 {
@@ -260,19 +321,120 @@ fn handle_pointer_click(
     viewport: Res<ViewportState>,
     mut editor: ResMut<EditorState>,
 ) {
-    if !mouse_buttons.just_pressed(MouseButton::Left) {
-        return;
+    if mouse_buttons.just_pressed(MouseButton::Left) {
+        let Some(position) = pointer_text_position(&window, &layout.cache, &viewport) else {
+            return;
+        };
+        editor.caret = position;
+        editor.selection_anchor = Some(position);
+        editor.selection_focus = Some(position);
+        editor.dragging_selection = true;
     }
 
-    let Some(cursor_position) = window.cursor_position() else {
+    if mouse_buttons.pressed(MouseButton::Left)
+        && editor.dragging_selection
+        && let Some(position) = pointer_text_position(&window, &layout.cache, &viewport)
+    {
+        editor.caret = position;
+        editor.selection_focus = Some(position);
+    }
+
+    if mouse_buttons.just_released(MouseButton::Left) {
+        editor.dragging_selection = false;
+        if editor.normalized_selection().is_none() {
+            editor.clear_selection();
+        }
+    }
+}
+
+fn pointer_text_position(
+    window: &Window,
+    layout: &LayoutCache,
+    viewport: &ViewportState,
+) -> Option<TextPosition> {
+    let cursor_position = window.cursor_position()?;
+    let world_x = cursor_position.x - (window.width() * 0.5);
+    let world_y = (window.height() * 0.5) - cursor_position.y;
+    hit_test_text_position(layout, viewport, world_x, world_y)
+}
+
+fn handle_script_switch(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    library: Res<ScriptLibraryState>,
+    mut current: ResMut<CurrentScript>,
+    mut document: ResMut<LoadedDocument>,
+    mut layout: ResMut<LayoutResource>,
+    mut viewport: ResMut<ViewportState>,
+    mut editor: ResMut<EditorState>,
+    mut metrics: ResMut<RenderMetrics>,
+    header: Single<&mut Text2d, With<SourceHeaderText>>,
+    fixture_paths: Res<FixturePaths>,
+) {
+    let library = &library.library;
+    let Some(next_index) = requested_script_index(&keyboard, current.index, library.len()) else {
+        return;
+    };
+    let Some(next_document) = library.load(next_index) else {
         return;
     };
 
-    let world_x = cursor_position.x - (window.width() * 0.5);
-    let world_y = (window.height() * 0.5) - cursor_position.y;
-    if let Some(position) = hit_test_text_position(&layout.cache, &viewport, world_x, world_y) {
-        editor.caret = position;
+    let started = Instant::now();
+    let next_layout = layout_document(&next_document);
+    let layout_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let initial_caret = next_document
+        .first_editable_position()
+        .unwrap_or(TextPosition {
+            block_index: 0,
+            char_index: 0,
+        });
+
+    current.index = next_index;
+    viewport.scroll_y = 0.0;
+    editor.caret = initial_caret;
+    editor.layout_dirty = false;
+    let mut header = header.into_inner();
+    header.0 = source_header_text(
+        &next_document,
+        &next_layout,
+        &library,
+        next_index,
+        &fixture_paths,
+    );
+    document.document = next_document;
+    layout.cache = next_layout;
+    layout.layout_ms = layout_ms;
+    metrics.total_blocks = document.document.block_count();
+    metrics.total_lines = layout.cache.lines.len();
+    metrics.layout_ms = layout_ms;
+}
+
+fn requested_script_index(
+    keyboard: &ButtonInput<KeyCode>,
+    current_index: usize,
+    script_count: usize,
+) -> Option<usize> {
+    if script_count == 0 {
+        return None;
     }
+
+    if keyboard.just_pressed(KeyCode::Tab) {
+        return Some((current_index + 1) % script_count);
+    }
+
+    [
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+    ]
+    .into_iter()
+    .position(|key| keyboard.just_pressed(key))
+    .filter(|index| *index < script_count)
 }
 
 fn hit_test_text_position(
@@ -298,6 +460,7 @@ fn hit_test_text_position(
 
 fn handle_keyboard_input(
     mut keyboard_input_reader: MessageReader<KeyboardInput>,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mut document: ResMut<LoadedDocument>,
     mut editor: ResMut<EditorState>,
 ) {
@@ -308,30 +471,67 @@ fn handle_keyboard_input(
 
         match (&keyboard_input.logical_key, &keyboard_input.text) {
             (Key::ArrowLeft, _) => {
-                editor.caret = document.document.move_left(editor.caret);
+                move_caret_with_optional_selection(
+                    &document.document,
+                    &mut editor,
+                    keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight),
+                    false,
+                );
             }
             (Key::ArrowRight, _) => {
-                editor.caret = document.document.move_right(editor.caret);
+                move_caret_with_optional_selection(
+                    &document.document,
+                    &mut editor,
+                    keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight),
+                    true,
+                );
             }
             (Key::Home, _) | (Key::End, _) | (Key::PageDown, _) | (Key::PageUp, _) => {}
             (Key::Backspace, _) => {
+                editor.clear_selection();
                 editor.caret = document.document.delete_backward(editor.caret);
                 editor.layout_dirty = true;
             }
             (Key::Delete, _) => {
+                editor.clear_selection();
                 editor.caret = document.document.delete_forward(editor.caret);
                 editor.layout_dirty = true;
             }
             (Key::Enter, _) => {
+                editor.clear_selection();
                 editor.caret = document.document.split_block(editor.caret);
                 editor.layout_dirty = true;
             }
             (_, Some(inserted_text)) if inserted_text.chars().all(is_printable_char) => {
+                editor.clear_selection();
                 editor.caret = document.document.insert_text(editor.caret, inserted_text);
                 editor.layout_dirty = true;
             }
             _ => {}
         }
+    }
+}
+
+fn move_caret_with_optional_selection(
+    document: &Document,
+    editor: &mut EditorState,
+    extending_selection: bool,
+    move_right: bool,
+) {
+    let previous = editor.caret;
+    editor.caret = if move_right {
+        document.move_right(editor.caret)
+    } else {
+        document.move_left(editor.caret)
+    };
+
+    if extending_selection {
+        if editor.selection_anchor.is_none() {
+            editor.selection_anchor = Some(previous);
+        }
+        editor.selection_focus = Some(editor.caret);
+    } else {
+        editor.clear_selection();
     }
 }
 
@@ -422,6 +622,83 @@ fn update_rendered_lines(
     metrics.render_update_ms = started.elapsed().as_secs_f64() * 1000.0;
 }
 
+fn update_selection_markers(
+    layout: Res<LayoutResource>,
+    viewport: Res<ViewportState>,
+    editor: Res<EditorState>,
+    mut markers: Query<(
+        &SelectionMarkerSlot,
+        &mut Sprite,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let Some((selection_start, selection_end)) = editor.normalized_selection() else {
+        for (_, _, _, mut visibility) in &mut markers {
+            *visibility = Visibility::Hidden;
+        }
+        return;
+    };
+
+    let visible_lines =
+        layout
+            .cache
+            .visible_lines(viewport.scroll_y, viewport.height, OVERSCAN_LINES);
+
+    for (slot, mut sprite, mut transform, mut visibility) in &mut markers {
+        let Some(line) = visible_lines.get(slot.slot) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        let Some((start_col, end_col)) = selected_columns(line, selection_start, selection_end)
+        else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+
+        let width = ((end_col - start_col).max(1) as f32) * CARET_CHAR_WIDTH;
+        transform.translation.x =
+            VIEWPORT_LEFT_X + line.x + (start_col as f32 * CARET_CHAR_WIDTH) + (width * 0.5);
+        transform.translation.y =
+            VIEWPORT_TOP_Y - (line.y - viewport.scroll_y) - (line.line_height * 0.5);
+        transform.translation.z = -1.0;
+        sprite.custom_size = Some(Vec2::new(width, line.line_height));
+        *visibility = Visibility::Visible;
+    }
+}
+
+fn selected_columns(
+    line: &layout::LaidOutLine,
+    selection_start: TextPosition,
+    selection_end: TextPosition,
+) -> Option<(usize, usize)> {
+    if line.block_index < selection_start.block_index
+        || line.block_index > selection_end.block_index
+    {
+        return None;
+    }
+
+    let start_char = if line.block_index == selection_start.block_index {
+        selection_start.char_index.max(line.char_start)
+    } else {
+        line.char_start
+    };
+    let end_char = if line.block_index == selection_end.block_index {
+        selection_end.char_index.min(line.char_end)
+    } else {
+        line.char_end
+    };
+
+    if end_char <= start_char {
+        return None;
+    }
+
+    Some((
+        start_char.saturating_sub(line.char_start),
+        end_char.saturating_sub(line.char_start),
+    ))
+}
+
 fn update_caret_marker(
     layout: Res<LayoutResource>,
     viewport: Res<ViewportState>,
@@ -486,7 +763,7 @@ fn update_metrics(
     };
     let mut metrics = metrics.into_inner();
     metrics.0 = format!(
-        "frame: {delta_ms:.2} ms | approx fps: {fps:.1}\nscroll: {:.0}px | blocks: {} | lines: {} | visible: {} | entities: {}\nlayout: {:.2} ms | render update: {:.2} ms\nclick to place caret; type, Backspace/Delete, Enter, ArrowLeft/ArrowRight",
+        "frame: {delta_ms:.2} ms | approx fps: {fps:.1}\nscroll: {:.0}px | blocks: {} | lines: {} | visible: {} | entities: {}\nlayout: {:.2} ms | render update: {:.2} ms\nclick/drag to place caret or select; type, Backspace/Delete, Enter, arrows, Shift+arrows; Tab or F1-F9 switches fixtures",
         viewport.scroll_y,
         render_metrics.total_blocks,
         render_metrics.total_lines,
@@ -504,17 +781,3 @@ fn is_printable_char(chr: char) -> bool {
 
     !is_private_use && !chr.is_ascii_control()
 }
-
-const SAMPLE_FOUNTAIN: &str = r#"Title: Built-in Sample
-
-FADE IN:
-
-INT. TEST ROOM - DAY
-The editor experiment starts with a fallback script when local fixtures are absent.
-
-MARA
-(testing)
-The window works. Now make the text useful.
-
-> CUT TO:
-"#;
