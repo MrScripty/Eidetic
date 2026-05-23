@@ -2,15 +2,23 @@
 
 mod document;
 mod fountain;
+mod layout;
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, time::Instant};
 
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use document::{BlockKind, Document};
 use fountain::{parse_fountain, source_name_from_path};
+use layout::{LayoutCache, layout_document};
 
 const WINDOW_WIDTH: u32 = 1280;
 const WINDOW_HEIGHT: u32 = 820;
+const VIEWPORT_LEFT_X: f32 = -560.0;
+const VIEWPORT_TOP_Y: f32 = 230.0;
+const VIEWPORT_HEIGHT: f32 = 540.0;
+const LINE_POOL_SIZE: usize = 72;
+const OVERSCAN_LINES: usize = 8;
 
 #[derive(Resource, Debug, Clone)]
 struct FixturePaths {
@@ -29,10 +37,43 @@ impl Default for FixturePaths {
 #[derive(Component)]
 struct MetricsText;
 
-struct PreviewLine {
-    text: String,
-    kind: BlockKind,
-    indent_px: f32,
+#[derive(Component)]
+struct DocumentLineSlot {
+    slot: usize,
+}
+
+#[derive(Resource)]
+struct LoadedDocument {
+    document: Document,
+}
+
+#[derive(Resource)]
+struct LayoutResource {
+    cache: LayoutCache,
+    layout_ms: f64,
+}
+
+#[derive(Resource)]
+struct ViewportState {
+    scroll_y: f32,
+    height: f32,
+}
+
+impl ViewportState {
+    fn scroll_by(&mut self, delta_y: f32, total_height: f32) {
+        let max_scroll = (total_height - self.height).max(0.0);
+        self.scroll_y = (self.scroll_y + delta_y).clamp(0.0, max_scroll);
+    }
+}
+
+#[derive(Resource, Default)]
+struct RenderMetrics {
+    visible_lines: usize,
+    total_lines: usize,
+    total_blocks: usize,
+    entity_count: usize,
+    layout_ms: f64,
+    render_update_ms: f64,
 }
 
 fn main() {
@@ -48,14 +89,21 @@ fn main() {
             ..default()
         }))
         .add_systems(Startup, setup)
-        .add_systems(Update, update_metrics)
+        .add_systems(
+            Update,
+            (handle_scroll, update_rendered_lines, update_metrics).chain(),
+        )
         .run();
 }
 
 fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
     commands.spawn(Camera2d);
     let document = load_initial_document(&fixture_paths);
-    let preview_lines = preview_lines(&document, 38);
+    let layout_started = Instant::now();
+    let layout_cache = layout_document(&document);
+    let layout_ms = layout_started.elapsed().as_secs_f64() * 1000.0;
+    let total_blocks = document.block_count();
+    let total_lines = layout_cache.lines.len();
 
     commands.spawn((
         Text2d::new("Eidetic Bevy Text Editor Experiment"),
@@ -69,7 +117,7 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
         Text2d::new(format!(
             "Source: {}\nBlocks: {}\nFixture directory:\n{}",
             document.source_name,
-            document.block_count(),
+            total_blocks,
             fixture_paths.screenplays_dir.display()
         )),
         TextFont::from_font_size(17.0),
@@ -79,7 +127,7 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
         Transform::from_xyz(-590.0, 315.0, 0.0),
     ));
 
-    spawn_document_preview(&mut commands, &preview_lines);
+    spawn_line_pool(&mut commands);
 
     commands.spawn((
         Text2d::new("metrics pending"),
@@ -89,6 +137,22 @@ fn setup(mut commands: Commands, fixture_paths: Res<FixturePaths>) {
         MetricsText,
         Transform::from_xyz(-590.0, -330.0, 0.0),
     ));
+
+    commands.insert_resource(LoadedDocument { document });
+    commands.insert_resource(LayoutResource {
+        cache: layout_cache,
+        layout_ms,
+    });
+    commands.insert_resource(ViewportState {
+        scroll_y: 0.0,
+        height: VIEWPORT_HEIGHT,
+    });
+    commands.insert_resource(RenderMetrics {
+        total_blocks,
+        total_lines,
+        layout_ms,
+        ..default()
+    });
 }
 
 fn load_initial_document(fixture_paths: &FixturePaths) -> Document {
@@ -116,99 +180,18 @@ fn first_fountain_fixture(dir: &PathBuf) -> Option<PathBuf> {
     entries.into_iter().next()
 }
 
-fn preview_lines(document: &Document, max_lines: usize) -> Vec<PreviewLine> {
-    let mut lines = Vec::new();
-    for block in &document.blocks {
-        if block.kind == BlockKind::TitlePage {
-            continue;
-        }
-
-        let style = style_for_kind(block.kind);
-        for line in wrap_preview_text(&block.plain_text(), style.max_chars) {
-            lines.push(PreviewLine {
-                text: line,
-                kind: block.kind,
-                indent_px: style.indent_px,
-            });
-            if lines.len() >= max_lines {
-                return lines;
-            }
-        }
-
-        if style.blank_after && lines.len() < max_lines {
-            lines.push(PreviewLine {
-                text: String::new(),
-                kind: block.kind,
-                indent_px: 0.0,
-            });
-        }
-    }
-    lines
-}
-
-fn spawn_document_preview(commands: &mut Commands, lines: &[PreviewLine]) {
-    let start_y = 230.0;
-    let line_height = 18.0;
-
-    for (index, line) in lines.iter().enumerate() {
+fn spawn_line_pool(commands: &mut Commands) {
+    for slot in 0..LINE_POOL_SIZE {
         commands.spawn((
-            Text2d::new(line.text.clone()),
-            TextFont::from_font_size(font_size_for_kind(line.kind)),
-            color_for_kind(line.kind),
+            Text2d::new(""),
+            TextFont::from_font_size(16.0),
+            TextColor(Color::srgb(0.82, 0.84, 0.82)),
             bevy::sprite::Anchor::TOP_LEFT,
             TextLayout::new_with_justify(Justify::Left),
-            Transform::from_xyz(
-                -560.0 + line.indent_px,
-                start_y - (index as f32 * line_height),
-                0.0,
-            ),
+            Visibility::Hidden,
+            DocumentLineSlot { slot },
+            Transform::from_xyz(VIEWPORT_LEFT_X, VIEWPORT_TOP_Y, 0.0),
         ));
-    }
-}
-
-struct PreviewStyle {
-    indent_px: f32,
-    max_chars: usize,
-    blank_after: bool,
-}
-
-fn style_for_kind(kind: BlockKind) -> PreviewStyle {
-    match kind {
-        BlockKind::SceneHeading => PreviewStyle {
-            indent_px: 0.0,
-            max_chars: 72,
-            blank_after: false,
-        },
-        BlockKind::Character => PreviewStyle {
-            indent_px: 260.0,
-            max_chars: 32,
-            blank_after: false,
-        },
-        BlockKind::Dialogue => PreviewStyle {
-            indent_px: 170.0,
-            max_chars: 44,
-            blank_after: true,
-        },
-        BlockKind::Parenthetical => PreviewStyle {
-            indent_px: 210.0,
-            max_chars: 34,
-            blank_after: false,
-        },
-        BlockKind::Transition => PreviewStyle {
-            indent_px: 380.0,
-            max_chars: 30,
-            blank_after: true,
-        },
-        BlockKind::Centered => PreviewStyle {
-            indent_px: 210.0,
-            max_chars: 42,
-            blank_after: true,
-        },
-        BlockKind::TitlePage | BlockKind::Action => PreviewStyle {
-            indent_px: 0.0,
-            max_chars: 70,
-            blank_after: true,
-        },
     }
 }
 
@@ -230,37 +213,84 @@ fn color_for_kind(kind: BlockKind) -> TextColor {
     TextColor(color)
 }
 
-fn wrap_preview_text(text: &str, max_chars: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-
-    for word in text.split_whitespace() {
-        let separator = usize::from(!current.is_empty());
-        if !current.is_empty()
-            && current.chars().count() + separator + word.chars().count() > max_chars
-        {
-            lines.push(current);
-            current = String::new();
-        }
-
-        if !current.is_empty() {
-            current.push(' ');
-        }
-        current.push_str(word);
+fn handle_scroll(
+    mut wheel_events: MessageReader<MouseWheel>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut viewport: ResMut<ViewportState>,
+    layout: Res<LayoutResource>,
+) {
+    for event in wheel_events.read() {
+        let pixels = match event.unit {
+            MouseScrollUnit::Line => event.y * 48.0,
+            MouseScrollUnit::Pixel => event.y,
+        };
+        viewport.scroll_by(-pixels, layout.cache.total_height);
     }
 
-    if !current.is_empty() {
-        lines.push(current);
+    if keyboard.just_pressed(KeyCode::Home) {
+        viewport.scroll_y = 0.0;
     }
-
-    if lines.is_empty() {
-        lines.push(String::new());
+    if keyboard.just_pressed(KeyCode::End) {
+        viewport.scroll_by(layout.cache.total_height, layout.cache.total_height);
     }
-
-    lines
+    if keyboard.just_pressed(KeyCode::PageDown) {
+        let page_delta = viewport.height * 0.85;
+        viewport.scroll_by(page_delta, layout.cache.total_height);
+    }
+    if keyboard.just_pressed(KeyCode::PageUp) {
+        let page_delta = viewport.height * 0.85;
+        viewport.scroll_by(-page_delta, layout.cache.total_height);
+    }
 }
 
-fn update_metrics(time: Res<Time>, metrics: Single<&mut Text2d, With<MetricsText>>) {
+fn update_rendered_lines(
+    layout: Res<LayoutResource>,
+    viewport: Res<ViewportState>,
+    document: Res<LoadedDocument>,
+    mut metrics: ResMut<RenderMetrics>,
+    mut slots: Query<(
+        &DocumentLineSlot,
+        &mut Text2d,
+        &mut TextFont,
+        &mut TextColor,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let started = Instant::now();
+    let visible_lines =
+        layout
+            .cache
+            .visible_lines(viewport.scroll_y, viewport.height, OVERSCAN_LINES);
+
+    for (slot, mut text, mut font, mut color, mut transform, mut visibility) in &mut slots {
+        let Some(line) = visible_lines.get(slot.slot) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+
+        text.0 = line.text.clone();
+        font.font_size = font_size_for_kind(line.kind);
+        *color = color_for_kind(line.kind);
+        transform.translation.x = VIEWPORT_LEFT_X + line.x;
+        transform.translation.y = VIEWPORT_TOP_Y - (line.y - viewport.scroll_y);
+        *visibility = Visibility::Visible;
+    }
+
+    metrics.visible_lines = visible_lines.len();
+    metrics.total_lines = layout.cache.lines.len();
+    metrics.total_blocks = document.document.block_count();
+    metrics.entity_count = slots.iter().len();
+    metrics.layout_ms = layout.layout_ms;
+    metrics.render_update_ms = started.elapsed().as_secs_f64() * 1000.0;
+}
+
+fn update_metrics(
+    time: Res<Time>,
+    render_metrics: Res<RenderMetrics>,
+    viewport: Res<ViewportState>,
+    metrics: Single<&mut Text2d, With<MetricsText>>,
+) {
     let delta_ms = time.delta_secs_f64() * 1000.0;
     let fps = if delta_ms > 0.0 {
         1000.0 / delta_ms
@@ -268,7 +298,16 @@ fn update_metrics(time: Res<Time>, metrics: Single<&mut Text2d, With<MetricsText
         0.0
     };
     let mut metrics = metrics.into_inner();
-    metrics.0 = format!("frame: {delta_ms:.2} ms | approx fps: {fps:.1}");
+    metrics.0 = format!(
+        "frame: {delta_ms:.2} ms | approx fps: {fps:.1}\nscroll: {:.0}px | blocks: {} | lines: {} | visible: {} | entities: {}\nlayout: {:.2} ms | render update: {:.2} ms",
+        viewport.scroll_y,
+        render_metrics.total_blocks,
+        render_metrics.total_lines,
+        render_metrics.visible_lines,
+        render_metrics.entity_count,
+        render_metrics.layout_ms,
+        render_metrics.render_update_ms,
+    );
 }
 
 const SAMPLE_FOUNTAIN: &str = r#"Title: Built-in Sample

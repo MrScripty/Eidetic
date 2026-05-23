@@ -205,13 +205,13 @@ lines plus overscan.
 
 **Tasks:**
 
-- [ ] Define `LaidOutLine`, line style, block reference, byte/grapheme range,
+- [x] Define `LaidOutLine`, line style, block reference, byte/grapheme range,
   and y-position data.
-- [ ] Implement line wrapping and block spacing for screenplay blocks.
-- [ ] Implement visible range calculation from scroll offset and viewport size.
-- [ ] Reuse or update a bounded pool of Bevy text entities instead of spawning
+- [x] Implement line wrapping and block spacing for screenplay blocks.
+- [x] Implement visible range calculation from scroll offset and viewport size.
+- [x] Reuse or update a bounded pool of Bevy text entities instead of spawning
   entities for the whole document.
-- [ ] Show metrics for total blocks, laid-out lines, visible lines, layout time,
+- [x] Show metrics for total blocks, laid-out lines, visible lines, layout time,
   render update time, and entity count.
 
 **Verification:**
@@ -222,7 +222,7 @@ lines plus overscan.
 - `cargo test`
 - `cargo run --release` for scroll profiling.
 
-**Status:** Not started.
+**Status:** Complete.
 
 ### Milestone 4: Caret, Hit Testing, and Basic Editing
 
@@ -322,6 +322,10 @@ weaknesses.
   `Unknown` block because the converted Fountain fixtures are more useful when
   ambiguous PDF lines remain visible in the screenplay flow. Revisit if parser
   diagnostics become a first-class requirement.
+- 2026-05-23: Milestone 3 moved screenplay wrapping and visible-range
+  calculation into a Bevy-independent `layout` module. The Bevy app now renders
+  through a fixed pool of 72 text entities and updates only the visible
+  line-window plus overscan in response to scroll state.
 
 ## Commit Cadence Notes
 
@@ -373,6 +377,7 @@ parser, and renderer workstreams with non-overlapping write sets.
 
 - Milestone 1 project shell.
 - Milestone 2 first read-only Fountain viewer slice.
+- Milestone 3 layout cache and virtualized renderer slice.
 
 ### Deviations
 
@@ -394,6 +399,10 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 2: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
   `experiments/bevy-text-editor-018/`; parser/document coverage currently has
   five unit tests.
+- Milestone 3: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
+  `experiments/bevy-text-editor-018/`; parser/document/layout coverage
+  currently has eight unit tests. Manual scroll profiling remains blocked in
+  this command environment by the missing X display noted above.
 
 ### Traceability Links
 

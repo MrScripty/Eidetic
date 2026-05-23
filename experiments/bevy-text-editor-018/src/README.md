@@ -11,6 +11,7 @@ and experiment-local implementation modules.
 | ----------- | ----------- |
 | `document.rs` | Experiment-local semantic document model for screenplay/prose blocks. |
 | `fountain.rs` | Conservative Fountain loader for local screenplay fixtures. |
+| `layout.rs` | Bevy-independent screenplay line layout, wrapping, and visible range calculation. |
 | `main.rs` | Bevy app entry point, window setup, and initial debug text surface. |
 
 ## Problem
@@ -54,7 +55,8 @@ plain Rust modules as each vertical slice lands.
 ## Dependencies
 
 **Internal:** `document.rs` owns semantic blocks; `fountain.rs` owns fixture
-parsing into those blocks.
+parsing into those blocks; `layout.rs` owns Bevy-independent visual line
+projection.
 
 **External:** Bevy for the direct native window and render loop, and `ropey`
 for editable block text storage.
