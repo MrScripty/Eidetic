@@ -280,13 +280,13 @@ weaknesses.
 
 **Tasks:**
 
-- [ ] Record performance observations for screenplay and novel fixtures.
-- [ ] Record interaction issues for caret, hit testing, input, and selection.
-- [ ] Identify unsupported editor requirements that would need second-phase
+- [x] Record performance observations for screenplay and novel fixtures.
+- [x] Record interaction issues for caret, hit testing, input, and selection.
+- [x] Identify unsupported editor requirements that would need second-phase
   proof: IME, clipboard, undo/redo, accessibility, font fallback, and export.
-- [ ] Compare Bevy-native viability against Svelte overlay, Iced, GPUI, and
+- [x] Compare Bevy-native viability against Svelte overlay, Iced, GPUI, and
   custom text renderer alternatives.
-- [ ] Recommend one of: Bevy-native editor, Bevy-native viewer only, external
+- [x] Recommend one of: Bevy-native editor, Bevy-native viewer only, external
   native editor surface, or web overlay despite integration cost.
 
 **Verification:**
@@ -296,7 +296,7 @@ weaknesses.
 - No production Eidetic architecture changes are implied without a follow-up
   plan or ADR.
 
-**Status:** Not started.
+**Status:** Complete.
 
 ## Execution Notes
 
@@ -339,6 +339,10 @@ weaknesses.
   selection, and Bevy sprite selection highlights. This slice also fixed a
   Fountain parser bug where blank-line-separated action/prose paragraphs were
   merged into one block, which hid generated novel stress size.
+- 2026-05-23: Milestone 6 added `decision-report.md`. The recommendation is to
+  continue desktop runtime evaluation of a Bevy-native domain-specific text
+  surface, but not to promote it into production until scroll/edit feel is
+  measured in a desktop session.
 
 ## Commit Cadence Notes
 
@@ -393,6 +397,7 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 3 layout cache and virtualized renderer slice.
 - Milestone 4 first editing pass.
 - Milestone 5 selection, script switching, and generated stress fixtures.
+- Milestone 6 decision report.
 
 ### Deviations
 
@@ -406,6 +411,8 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Add an ADR only if the experiment produces a production architecture decision.
 - Add an implementation plan only if the experiment moves from spike to Eidetic
   integration.
+- Run manual desktop validation because this command environment cannot open a
+  native window.
 
 ### Verification Summary
 
@@ -426,6 +433,8 @@ parser, and renderer workstreams with non-overlapping write sets.
 - Milestone 5: `cargo fmt --check`, `cargo check`, and `cargo test` passed from
   `experiments/bevy-text-editor-018/`; parser/document/layout/fixture coverage
   currently has fifteen unit tests.
+- Final verification: `cargo fmt --check`, `cargo check`, `cargo test`, and
+  `cargo check --release` passed from `experiments/bevy-text-editor-018/`.
 
 ### Traceability Links
 
