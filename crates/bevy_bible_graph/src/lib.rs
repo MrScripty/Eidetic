@@ -28,7 +28,8 @@ pub use native_render::{
     BibleGraphNativeRendererWindowStatus, BibleGraphNativeTextEditorSettings,
     BibleGraphNativeVisualEntity, BibleGraphNativeVisualStatus, BibleGraphNativeWindowControl,
     BibleGraphNativeWindowControlHandle, BibleGraphNativeWindowRunnerConfig,
-    BibleGraphNativeWorkspaceTimelineClipVisual, BibleGraphNativeWorkspaceTimelineRoot,
+    BibleGraphNativeWorkspaceTimelineClipVisual,
+    BibleGraphNativeWorkspaceTimelineRelationshipVisual, BibleGraphNativeWorkspaceTimelineRoot,
     BibleGraphNativeWorkspaceTimelineTrackVisual, BibleGraphNativeWorkspaceTimelineVisualEntity,
     BibleGraphNativeWorkspaceTimelineVisualState,
     configure_controlled_minimal_bible_graph_native_window_app,
@@ -56,8 +57,9 @@ pub use visual_3d::{
 pub use workspace::{
     BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH, BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_HEIGHT,
     BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_WIDTH, BibleGraphWorkspaceProjection,
-    BibleGraphWorkspaceTimelineClipVisual, BibleGraphWorkspaceTimelineSceneStats,
-    BibleGraphWorkspaceTimelineTrackVisual, BibleGraphWorkspaceTimelineVisualSnapshot,
+    BibleGraphWorkspaceTimelineClipVisual, BibleGraphWorkspaceTimelineRelationshipVisual,
+    BibleGraphWorkspaceTimelineSceneStats, BibleGraphWorkspaceTimelineTrackVisual,
+    BibleGraphWorkspaceTimelineVisualSnapshot,
 };
 pub use workspace::{
     BibleGraphWorkspaceTimelineAnchor, BibleGraphWorkspaceTimelinePresentation,

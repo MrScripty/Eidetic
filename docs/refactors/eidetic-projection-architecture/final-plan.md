@@ -3975,6 +3975,10 @@ Implementation order:
   projection-derived timeline track and clip labels through the existing Bevy
   UI overlay camera. Labels are disposable viewport projections from backend
   timeline snapshots, not Svelte/DOM timeline state or editable timeline data.
+- Completed: the workspace timeline snapshot now derives relationship line
+  geometry from backend timeline relationships and the native workspace
+  renderer draws those relationships as disposable Bevy meshes under the
+  camera-anchored timeline panel.
 - Remove the separate native timeline renderer host only after the unified
   workspace renderer covers timeline projection, interaction, and command
   behavior.

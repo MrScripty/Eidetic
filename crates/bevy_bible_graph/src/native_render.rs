@@ -41,6 +41,7 @@ use crate::{
     BibleGraphCameraCommand, BibleGraphRendererCommand, BibleGraphRendererError,
     BibleGraphVisual3dEdgeClass, BibleGraphWorkspaceTimelineClipVisual,
     BibleGraphWorkspaceTimelinePresentation, BibleGraphWorkspaceTimelinePresentationMode,
+    BibleGraphWorkspaceTimelineRelationshipVisual as BibleGraphWorkspaceTimelineRelationshipVisualData,
     BibleGraphWorkspaceTimelineTrackVisual, BibleGraphWorkspaceTimelineVisualSnapshot,
     build_bible_graph_visual_3d_snapshot,
     native_text_editor::{
@@ -270,6 +271,11 @@ pub struct BibleGraphNativeWorkspaceTimelineClipVisual {
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct BibleGraphNativeWorkspaceTimelineTrackVisual {
     pub track: BibleGraphWorkspaceTimelineTrackVisual,
+}
+
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct BibleGraphNativeWorkspaceTimelineRelationshipVisual {
+    pub relationship: BibleGraphWorkspaceTimelineRelationshipVisualData,
 }
 
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -2509,6 +2515,43 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
                 Visibility::Hidden,
             ));
         }
+    }
+
+    for relationship in &snapshot.relationships {
+        let mesh =
+            world
+                .resource_mut::<Assets<Mesh>>()
+                .add(Cuboid::new(relationship.length, 2.0, 1.0));
+        let material = world
+            .resource_mut::<Assets<BibleGraphNativeMaterial>>()
+            .add(BibleGraphNativeMaterial {
+                color: LinearRgba::new(
+                    relationship.color_rgb[0],
+                    relationship.color_rgb[1],
+                    relationship.color_rgb[2],
+                    0.82,
+                ),
+            });
+        let entity = world
+            .spawn((
+                BibleGraphNativeWorkspaceTimelineVisualEntity,
+                BibleGraphNativeWorkspaceTimelineRelationshipVisual {
+                    relationship: relationship.clone(),
+                },
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform {
+                    translation: Vec3::new(
+                        relationship.center_x,
+                        relationship.center_y,
+                        (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 0.8,
+                    ),
+                    rotation: Quat::from_rotation_z(relationship.angle_radians),
+                    ..Default::default()
+                },
+            ))
+            .id();
+        child_entities.push(entity);
     }
 
     for clip in &snapshot.clips {

@@ -1,6 +1,7 @@
 use bevy::prelude::Resource;
 use eidetic_core::contracts::{BibleRenderGraphProjection, TimelineRenderProjection};
 use eidetic_core::timeline::node::{ContentStatus, NodeId, StoryLevel};
+use eidetic_core::timeline::relationship::{RelationshipId, RelationshipType};
 use eidetic_core::timeline::track::TrackId;
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,8 @@ pub struct BibleGraphWorkspaceTimelineVisualSnapshot {
     pub panel_height: f32,
     pub tracks: Vec<BibleGraphWorkspaceTimelineTrackVisual>,
     pub clips: Vec<BibleGraphWorkspaceTimelineClipVisual>,
+    #[serde(default)]
+    pub relationships: Vec<BibleGraphWorkspaceTimelineRelationshipVisual>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +62,23 @@ pub struct BibleGraphWorkspaceTimelineClipVisual {
     pub start_ms: u64,
     pub end_ms: u64,
     pub selected: bool,
+    pub color_rgb: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BibleGraphWorkspaceTimelineRelationshipVisual {
+    pub relationship_id: RelationshipId,
+    pub from_node_id: NodeId,
+    pub to_node_id: NodeId,
+    pub relationship_type: RelationshipType,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub end_x: f32,
+    pub end_y: f32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub length: f32,
+    pub angle_radians: f32,
     pub color_rgb: [f32; 3],
 }
 
@@ -277,12 +297,51 @@ fn build_workspace_timeline_visual_snapshot(
             })
         })
         .collect::<Vec<_>>();
+    let relationships = projection
+        .relationships
+        .iter()
+        .filter_map(|relationship| {
+            let from = clips
+                .iter()
+                .find(|clip| clip.node_id == relationship.from_node_id)?;
+            let to = clips
+                .iter()
+                .find(|clip| clip.node_id == relationship.to_node_id)?;
+            let start_x = from.x;
+            let start_y = from.y + (from.height / 2.0) + 6.0;
+            let end_x = to.x;
+            let end_y = to.y + (to.height / 2.0) + 6.0;
+            let delta_x = end_x - start_x;
+            let delta_y = end_y - start_y;
+            let length = (delta_x.mul_add(delta_x, delta_y * delta_y))
+                .sqrt()
+                .max(1.0);
+            Some(BibleGraphWorkspaceTimelineRelationshipVisual {
+                relationship_id: relationship.relationship_id,
+                from_node_id: relationship.from_node_id,
+                to_node_id: relationship.to_node_id,
+                relationship_type: relationship.relationship_type.clone(),
+                start_x,
+                start_y,
+                end_x,
+                end_y,
+                center_x: start_x + (delta_x / 2.0),
+                center_y: start_y + (delta_y / 2.0),
+                length,
+                angle_radians: delta_y.atan2(delta_x),
+                color_rgb: workspace_timeline_relationship_color_rgb(
+                    &relationship.relationship_type,
+                ),
+            })
+        })
+        .collect::<Vec<_>>();
 
     BibleGraphWorkspaceTimelineVisualSnapshot {
         panel_width,
         panel_height,
         tracks: track_visuals,
         clips,
+        relationships,
     }
 }
 
@@ -315,5 +374,13 @@ fn workspace_timeline_clip_color_rgb(
             StoryLevel::Beat => [0.451, 0.714, 0.455],
         },
         ContentStatus::Empty => [0.188, 0.227, 0.298],
+    }
+}
+
+fn workspace_timeline_relationship_color_rgb(relationship_type: &RelationshipType) -> [f32; 3] {
+    match relationship_type {
+        RelationshipType::Causal => [0.93, 0.68, 0.28],
+        RelationshipType::Convergence { .. } => [0.47, 0.78, 0.86],
+        RelationshipType::Thematic => [0.73, 0.57, 0.84],
     }
 }

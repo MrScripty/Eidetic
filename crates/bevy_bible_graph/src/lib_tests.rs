@@ -4,15 +4,17 @@ use crate::native_render::{
     BibleGraphNativeLabelOverlayCamera, BibleGraphNativeLabelOverlayTarget,
     BibleGraphNativeMaterial, BibleGraphNativeSelectionOutlineBillboard,
     BibleGraphNativeSelectionOutlineVisual, BibleGraphNativeWorkspaceTimelineClipLabelVisual,
+    BibleGraphNativeWorkspaceTimelineRelationshipVisual,
     BibleGraphNativeWorkspaceTimelineTrackLabelVisual,
 };
 use eidetic_core::contracts::{
     BibleGraphEdgeKind, BibleGraphNodeCategory, BibleGraphSchemaKey, BibleRenderGraphEdge,
     BibleRenderGraphInfluence, BibleRenderGraphNode, BibleRenderGraphPosition,
     ContextInfluenceKind, ContextInfluenceProvenance, TimelineRenderClip, TimelineRenderProjection,
-    TimelineRenderTrack,
+    TimelineRenderRelationship, TimelineRenderTrack,
 };
 use eidetic_core::timeline::node::{ContentStatus, NodeId, StoryLevel};
+use eidetic_core::timeline::relationship::{RelationshipId, RelationshipType};
 use eidetic_core::timeline::track::TrackId;
 
 #[test]
@@ -736,6 +738,40 @@ fn native_workspace_timeline_visuals_spawn_projection_derived_clip_meshes() {
     let track_label_visuals = track_labels.iter(app.world()).collect::<Vec<_>>();
     assert_eq!(track_label_visuals.len(), 1);
     assert_eq!(track_label_visuals[0].track.label, "Scenes");
+}
+
+#[cfg(feature = "native_render")]
+#[test]
+fn native_workspace_timeline_visuals_spawn_projection_derived_relationship_meshes() {
+    let mut app = bevy::prelude::App::new();
+    app.add_plugins(BibleGraphNativeRenderPlugin);
+    let mut renderer = BibleGraphRendererApp::new();
+    renderer
+        .set_workspace_projection(BibleGraphWorkspaceProjection {
+            graph: projection_with_node(BibleGraphNodeId::new("node.character.ada").unwrap()),
+            timeline: Some(timeline_projection_with_relationship()),
+        })
+        .unwrap();
+    app.world_mut().spawn((
+        BibleGraphNativeWorkspaceTimelineRoot,
+        bevy::prelude::Transform::default(),
+    ));
+
+    rebuild_bible_graph_native_workspace_timeline_visuals(
+        app.world_mut(),
+        &renderer.workspace_timeline_visual_snapshot(),
+    );
+
+    let mut relationships = app
+        .world_mut()
+        .query::<&BibleGraphNativeWorkspaceTimelineRelationshipVisual>();
+    let relationship_visuals = relationships.iter(app.world()).collect::<Vec<_>>();
+    assert_eq!(relationship_visuals.len(), 1);
+    assert_eq!(
+        relationship_visuals[0].relationship.relationship_type,
+        RelationshipType::Causal
+    );
+    assert!(relationship_visuals[0].relationship.length > 1.0);
 }
 
 #[cfg(feature = "native_render")]
@@ -2393,6 +2429,62 @@ fn timeline_projection_with_clip() -> TimelineRenderProjection {
             arc_ids: Vec::new(),
         }],
         relationships: Vec::new(),
+        gaps: Vec::new(),
+        affect_overlays: Vec::new(),
+    }
+}
+
+fn timeline_projection_with_relationship() -> TimelineRenderProjection {
+    let track_id = TrackId::new();
+    let first_node_id = NodeId::new();
+    let second_node_id = NodeId::new();
+    TimelineRenderProjection {
+        total_duration_ms: 120_000,
+        selected_node_id: Some(first_node_id),
+        structure_segments: Vec::new(),
+        tracks: vec![TimelineRenderTrack {
+            track_id,
+            level: StoryLevel::Scene,
+            label: "Scenes".to_string(),
+            sort_order: 3,
+            collapsed: false,
+        }],
+        clips: vec![
+            TimelineRenderClip {
+                node_id: first_node_id,
+                parent_id: None,
+                track_id,
+                level: StoryLevel::Scene,
+                name: "Opening Scene".to_string(),
+                start_ms: 0,
+                end_ms: 30_000,
+                sort_order: 0,
+                locked: false,
+                content_status: ContentStatus::NotesOnly,
+                beat_type: None,
+                arc_ids: Vec::new(),
+            },
+            TimelineRenderClip {
+                node_id: second_node_id,
+                parent_id: None,
+                track_id,
+                level: StoryLevel::Scene,
+                name: "Payoff Scene".to_string(),
+                start_ms: 60_000,
+                end_ms: 90_000,
+                sort_order: 1,
+                locked: false,
+                content_status: ContentStatus::NotesOnly,
+                beat_type: None,
+                arc_ids: Vec::new(),
+            },
+        ],
+        relationships: vec![TimelineRenderRelationship {
+            relationship_id: RelationshipId::new(),
+            from_node_id: first_node_id,
+            to_node_id: second_node_id,
+            relationship_type: RelationshipType::Causal,
+        }],
         gaps: Vec::new(),
         affect_overlays: Vec::new(),
     }
