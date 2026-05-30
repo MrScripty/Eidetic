@@ -3979,6 +3979,10 @@ Implementation order:
   geometry from backend timeline relationships and the native workspace
   renderer draws those relationships as disposable Bevy meshes under the
   camera-anchored timeline panel.
+- Completed: the workspace timeline snapshot now derives affect overlay bar
+  geometry from backend timeline affect samples and the native workspace
+  renderer draws those overlays as disposable Bevy meshes under the
+  camera-anchored timeline panel.
 - Remove the separate native timeline renderer host only after the unified
   workspace renderer covers timeline projection, interaction, and command
   behavior.

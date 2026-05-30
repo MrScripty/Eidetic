@@ -38,9 +38,9 @@ small app facade plus native window helpers to the Tauri host.
 
 The unified workspace timeline visuals in `workspace.rs` are derived from the
 backend `TimelineRenderProjection` and stay disposable. Track rows, clips,
-labels, and relationship lines may be rendered by `native_render.rs`, but the
-timeline graph, clip data, relationship semantics, and future mutation
-commands remain backend-owned.
+labels, relationship lines, and affect overlay bars may be rendered by
+`native_render.rs`, but the timeline graph, clip data, relationship semantics,
+affect model, and future mutation commands remain backend-owned.
 
 ### Complection Review
 

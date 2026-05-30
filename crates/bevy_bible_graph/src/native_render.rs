@@ -39,8 +39,10 @@ use crate::{
     BIBLE_GRAPH_RENDERER_COMMAND_QUEUE_CAPACITY, BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH,
     BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_HEIGHT, BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_WIDTH,
     BibleGraphCameraCommand, BibleGraphRendererCommand, BibleGraphRendererError,
-    BibleGraphVisual3dEdgeClass, BibleGraphWorkspaceTimelineClipVisual,
-    BibleGraphWorkspaceTimelinePresentation, BibleGraphWorkspaceTimelinePresentationMode,
+    BibleGraphVisual3dEdgeClass,
+    BibleGraphWorkspaceTimelineAffectOverlayVisual as BibleGraphWorkspaceTimelineAffectOverlayVisualData,
+    BibleGraphWorkspaceTimelineClipVisual, BibleGraphWorkspaceTimelinePresentation,
+    BibleGraphWorkspaceTimelinePresentationMode,
     BibleGraphWorkspaceTimelineRelationshipVisual as BibleGraphWorkspaceTimelineRelationshipVisualData,
     BibleGraphWorkspaceTimelineTrackVisual, BibleGraphWorkspaceTimelineVisualSnapshot,
     build_bible_graph_visual_3d_snapshot,
@@ -276,6 +278,11 @@ pub struct BibleGraphNativeWorkspaceTimelineTrackVisual {
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct BibleGraphNativeWorkspaceTimelineRelationshipVisual {
     pub relationship: BibleGraphWorkspaceTimelineRelationshipVisualData,
+}
+
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct BibleGraphNativeWorkspaceTimelineAffectOverlayVisual {
+    pub affect: BibleGraphWorkspaceTimelineAffectOverlayVisualData,
 }
 
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -2549,6 +2556,39 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
                     rotation: Quat::from_rotation_z(relationship.angle_radians),
                     ..Default::default()
                 },
+            ))
+            .id();
+        child_entities.push(entity);
+    }
+
+    for affect in &snapshot.affect_overlays {
+        let mesh =
+            world
+                .resource_mut::<Assets<Mesh>>()
+                .add(Cuboid::new(affect.width, affect.height, 1.0));
+        let material = world
+            .resource_mut::<Assets<BibleGraphNativeMaterial>>()
+            .add(BibleGraphNativeMaterial {
+                color: LinearRgba::new(
+                    affect.color_rgb[0],
+                    affect.color_rgb[1],
+                    affect.color_rgb[2],
+                    0.86,
+                ),
+            });
+        let entity = world
+            .spawn((
+                BibleGraphNativeWorkspaceTimelineVisualEntity,
+                BibleGraphNativeWorkspaceTimelineAffectOverlayVisual {
+                    affect: affect.clone(),
+                },
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::from_xyz(
+                    affect.x,
+                    affect.y,
+                    (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 0.9,
+                ),
             ))
             .id();
         child_entities.push(entity);

@@ -1,5 +1,8 @@
 use bevy::prelude::Resource;
-use eidetic_core::contracts::{BibleRenderGraphProjection, TimelineRenderProjection};
+use eidetic_core::contracts::{
+    AffectValueId, Arousal, BibleRenderGraphProjection, EmotionalIntensity,
+    TimelineRenderProjection, Valence,
+};
 use eidetic_core::timeline::node::{ContentStatus, NodeId, StoryLevel};
 use eidetic_core::timeline::relationship::{RelationshipId, RelationshipType};
 use eidetic_core::timeline::track::TrackId;
@@ -39,6 +42,8 @@ pub struct BibleGraphWorkspaceTimelineVisualSnapshot {
     pub clips: Vec<BibleGraphWorkspaceTimelineClipVisual>,
     #[serde(default)]
     pub relationships: Vec<BibleGraphWorkspaceTimelineRelationshipVisual>,
+    #[serde(default)]
+    pub affect_overlays: Vec<BibleGraphWorkspaceTimelineAffectOverlayVisual>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +84,22 @@ pub struct BibleGraphWorkspaceTimelineRelationshipVisual {
     pub center_y: f32,
     pub length: f32,
     pub angle_radians: f32,
+    pub color_rgb: [f32; 3],
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BibleGraphWorkspaceTimelineAffectOverlayVisual {
+    pub affect_id: AffectValueId,
+    pub node_id: NodeId,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub valence: Valence,
+    pub arousal: Arousal,
+    pub intensity: EmotionalIntensity,
     pub color_rgb: [f32; 3],
 }
 
@@ -335,6 +356,39 @@ fn build_workspace_timeline_visual_snapshot(
             })
         })
         .collect::<Vec<_>>();
+    let affect_overlays = projection
+        .affect_overlays
+        .iter()
+        .filter_map(|affect| {
+            let clip = clips.iter().find(|clip| clip.node_id == affect.node_id)?;
+            let visible_start_ms = affect.start_ms.min(duration_ms);
+            let visible_end_ms = affect.end_ms.min(duration_ms);
+            if visible_end_ms <= visible_start_ms {
+                return None;
+            }
+            let start_ratio = visible_start_ms as f32 / duration_ms as f32;
+            let end_ratio = visible_end_ms as f32 / duration_ms as f32;
+            let width = ((end_ratio - start_ratio).max(0.0) * usable_width).max(1.0);
+            let x_start = -(panel_width / 2.0)
+                + WORKSPACE_TIMELINE_HORIZONTAL_PADDING
+                + (start_ratio * usable_width);
+            let height = workspace_timeline_affect_height(affect.intensity);
+            Some(BibleGraphWorkspaceTimelineAffectOverlayVisual {
+                affect_id: affect.affect_id,
+                node_id: affect.node_id,
+                x: x_start + (width / 2.0),
+                y: clip.y - (clip.height / 2.0) - (height / 2.0) - 4.0,
+                width,
+                height,
+                start_ms: affect.start_ms,
+                end_ms: affect.end_ms,
+                valence: affect.valence,
+                arousal: affect.arousal,
+                intensity: affect.intensity,
+                color_rgb: workspace_timeline_affect_color_rgb(affect.valence),
+            })
+        })
+        .collect::<Vec<_>>();
 
     BibleGraphWorkspaceTimelineVisualSnapshot {
         panel_width,
@@ -342,6 +396,7 @@ fn build_workspace_timeline_visual_snapshot(
         tracks: track_visuals,
         clips,
         relationships,
+        affect_overlays,
     }
 }
 
@@ -383,4 +438,17 @@ fn workspace_timeline_relationship_color_rgb(relationship_type: &RelationshipTyp
         RelationshipType::Convergence { .. } => [0.47, 0.78, 0.86],
         RelationshipType::Thematic => [0.73, 0.57, 0.84],
     }
+}
+
+fn workspace_timeline_affect_color_rgb(valence: Valence) -> [f32; 3] {
+    match valence.basis_points() {
+        value if value < -150 => [0.376, 0.592, 0.827],
+        value if value > 150 => [0.282, 0.686, 0.424],
+        _ => [0.933, 0.831, 0.455],
+    }
+}
+
+fn workspace_timeline_affect_height(intensity: EmotionalIntensity) -> f32 {
+    let ratio = intensity.basis_points() as f32 / 1_000.0;
+    3.0 + (5.0 * ratio)
 }
