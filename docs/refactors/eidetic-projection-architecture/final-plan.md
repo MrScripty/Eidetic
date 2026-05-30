@@ -3971,6 +3971,10 @@ Implementation order:
   projection-derived timeline track row chrome under the same camera-anchored
   timeline panel root, giving clip meshes their first visible track structure
   without making Bevy own timeline data.
+- Completed: the native graph/workspace Bevy scene now renders
+  projection-derived timeline track and clip labels through the existing Bevy
+  UI overlay camera. Labels are disposable viewport projections from backend
+  timeline snapshots, not Svelte/DOM timeline state or editable timeline data.
 - Remove the separate native timeline renderer host only after the unified
   workspace renderer covers timeline projection, interaction, and command
   behavior.

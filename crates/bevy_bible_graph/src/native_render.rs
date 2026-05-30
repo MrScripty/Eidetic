@@ -273,6 +273,16 @@ pub struct BibleGraphNativeWorkspaceTimelineTrackVisual {
 }
 
 #[derive(Component, Debug, Clone, PartialEq)]
+pub struct BibleGraphNativeWorkspaceTimelineClipLabelVisual {
+    pub clip: BibleGraphWorkspaceTimelineClipVisual,
+}
+
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct BibleGraphNativeWorkspaceTimelineTrackLabelVisual {
+    pub track: BibleGraphWorkspaceTimelineTrackVisual,
+}
+
+#[derive(Component, Debug, Clone, PartialEq)]
 pub struct BibleGraphNativeVisualEntity;
 
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -670,6 +680,7 @@ impl Plugin for BibleGraphNativeRenderPlugin {
             Update,
             (
                 project_bible_graph_native_labels,
+                project_bible_graph_native_workspace_timeline_labels,
                 apply_bible_graph_native_title_edit_overlay,
                 apply_bible_graph_native_text_editor_settings,
                 apply_bible_graph_native_node_text_editor_caret,
@@ -1935,6 +1946,87 @@ fn project_bible_graph_native_labels(
     }
 }
 
+fn project_bible_graph_native_workspace_timeline_labels(
+    cameras: Query<(&Camera, &Transform), With<BibleGraphNativeCamera>>,
+    panels: Query<&GlobalTransform, With<BibleGraphNativeWorkspaceTimelineRoot>>,
+    mut track_labels: Query<
+        (
+            &BibleGraphNativeWorkspaceTimelineTrackLabelVisual,
+            &mut Node,
+            &mut Visibility,
+        ),
+        Without<BibleGraphNativeWorkspaceTimelineClipLabelVisual>,
+    >,
+    mut clip_labels: Query<
+        (
+            &BibleGraphNativeWorkspaceTimelineClipLabelVisual,
+            &mut Node,
+            &mut Visibility,
+        ),
+        Without<BibleGraphNativeWorkspaceTimelineTrackLabelVisual>,
+    >,
+) {
+    let Ok((camera, camera_transform)) = cameras.single() else {
+        return;
+    };
+    let Ok(panel_transform) = panels.single() else {
+        return;
+    };
+    let camera_global_transform = GlobalTransform::from(*camera_transform);
+
+    for (label, mut node, mut visibility) in &mut track_labels {
+        let local_position = Vec3::new(
+            -(BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_WIDTH / 2.0) + 12.0,
+            label.track.y + 5.0,
+            (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 2.0,
+        );
+        project_workspace_timeline_label(
+            camera,
+            &camera_global_transform,
+            panel_transform,
+            local_position,
+            &mut node,
+            &mut visibility,
+        );
+    }
+
+    for (label, mut node, mut visibility) in &mut clip_labels {
+        let local_position = Vec3::new(
+            label.clip.x - (label.clip.width / 2.0) + 6.0,
+            label.clip.y + 4.0,
+            (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 2.4,
+        );
+        project_workspace_timeline_label(
+            camera,
+            &camera_global_transform,
+            panel_transform,
+            local_position,
+            &mut node,
+            &mut visibility,
+        );
+    }
+}
+
+fn project_workspace_timeline_label(
+    camera: &Camera,
+    camera_global_transform: &GlobalTransform,
+    panel_transform: &GlobalTransform,
+    local_position: Vec3,
+    node: &mut Node,
+    visibility: &mut Visibility,
+) {
+    let world_position = panel_transform.transform_point(local_position);
+    let Ok(viewport_position) = camera.world_to_viewport(camera_global_transform, world_position)
+    else {
+        *visibility = Visibility::Hidden;
+        return;
+    };
+
+    node.left = Val::Px(viewport_position.x);
+    node.top = Val::Px(viewport_position.y);
+    *visibility = Visibility::Visible;
+}
+
 fn label_size_scale_from_settings(
     text_editor_settings: Option<&BibleGraphNativeTextEditorSettingsState>,
 ) -> f32 {
@@ -2365,6 +2457,9 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
     else {
         return;
     };
+    let label_target_camera = world
+        .get_resource::<BibleGraphNativeLabelOverlayTarget>()
+        .map(|target| target.camera_entity);
 
     let mut child_entities = Vec::new();
     let track_width = (snapshot.panel_width - 48.0).max(1.0);
@@ -2393,6 +2488,27 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
             ))
             .id();
         child_entities.push(entity);
+
+        if let Some(label_target_camera) = label_target_camera {
+            world.spawn((
+                BibleGraphNativeWorkspaceTimelineVisualEntity,
+                BibleGraphNativeWorkspaceTimelineTrackLabelVisual {
+                    track: track.clone(),
+                },
+                Text::new(track.label.clone()),
+                TextFont::from_font_size(11.0),
+                TextColor(Color::srgba(0.74, 0.8, 0.9, 0.9)),
+                TextLayout::new_with_justify(Justify::Left),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    ..Default::default()
+                },
+                UiTargetCamera(label_target_camera),
+                Visibility::Hidden,
+            ));
+        }
     }
 
     for clip in &snapshot.clips {
@@ -2424,6 +2540,27 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
             ))
             .id();
         child_entities.push(entity);
+
+        if let Some(label_target_camera) = label_target_camera {
+            world.spawn((
+                BibleGraphNativeWorkspaceTimelineVisualEntity,
+                BibleGraphNativeWorkspaceTimelineClipLabelVisual { clip: clip.clone() },
+                Text::new(clip.label.clone()),
+                TextFont::from_font_size(10.0),
+                TextColor(Color::srgba(0.95, 0.96, 0.98, 0.95)),
+                TextLayout::new_with_justify(Justify::Left),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(0.0),
+                    top: Val::Px(0.0),
+                    width: Val::Px((clip.width - 8.0).max(8.0)),
+                    overflow: Overflow::clip(),
+                    ..Default::default()
+                },
+                UiTargetCamera(label_target_camera),
+                Visibility::Hidden,
+            ));
+        }
     }
     for child_entity in child_entities {
         world.entity_mut(root_entity).add_child(child_entity);

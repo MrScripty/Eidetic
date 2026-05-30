@@ -1,8 +1,10 @@
 use super::*;
 #[cfg(feature = "native_render")]
 use crate::native_render::{
-    BibleGraphNativeLabelOverlayCamera, BibleGraphNativeMaterial,
-    BibleGraphNativeSelectionOutlineBillboard, BibleGraphNativeSelectionOutlineVisual,
+    BibleGraphNativeLabelOverlayCamera, BibleGraphNativeLabelOverlayTarget,
+    BibleGraphNativeMaterial, BibleGraphNativeSelectionOutlineBillboard,
+    BibleGraphNativeSelectionOutlineVisual, BibleGraphNativeWorkspaceTimelineClipLabelVisual,
+    BibleGraphNativeWorkspaceTimelineTrackLabelVisual,
 };
 use eidetic_core::contracts::{
     BibleGraphEdgeKind, BibleGraphNodeCategory, BibleGraphSchemaKey, BibleRenderGraphEdge,
@@ -698,6 +700,11 @@ fn native_workspace_timeline_visuals_spawn_projection_derived_clip_meshes() {
         BibleGraphNativeWorkspaceTimelineRoot,
         bevy::prelude::Transform::default(),
     ));
+    let label_camera_entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .insert_resource(BibleGraphNativeLabelOverlayTarget {
+            camera_entity: label_camera_entity,
+        });
 
     rebuild_bible_graph_native_workspace_timeline_visuals(
         app.world_mut(),
@@ -717,6 +724,18 @@ fn native_workspace_timeline_visuals_spawn_projection_derived_clip_meshes() {
     let track_visuals = tracks.iter(app.world()).collect::<Vec<_>>();
     assert_eq!(track_visuals.len(), 1);
     assert_eq!(track_visuals[0].track.label, "Scenes");
+    let mut clip_labels = app
+        .world_mut()
+        .query::<&BibleGraphNativeWorkspaceTimelineClipLabelVisual>();
+    let clip_label_visuals = clip_labels.iter(app.world()).collect::<Vec<_>>();
+    assert_eq!(clip_label_visuals.len(), 1);
+    assert_eq!(clip_label_visuals[0].clip.label, "Opening Scene");
+    let mut track_labels = app
+        .world_mut()
+        .query::<&BibleGraphNativeWorkspaceTimelineTrackLabelVisual>();
+    let track_label_visuals = track_labels.iter(app.world()).collect::<Vec<_>>();
+    assert_eq!(track_label_visuals.len(), 1);
+    assert_eq!(track_label_visuals[0].track.label, "Scenes");
 }
 
 #[cfg(feature = "native_render")]
