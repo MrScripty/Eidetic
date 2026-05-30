@@ -44,6 +44,8 @@ pub struct BibleGraphWorkspaceTimelineVisualSnapshot {
     pub relationships: Vec<BibleGraphWorkspaceTimelineRelationshipVisual>,
     #[serde(default)]
     pub affect_overlays: Vec<BibleGraphWorkspaceTimelineAffectOverlayVisual>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playhead: Option<BibleGraphWorkspaceTimelinePlayheadVisual>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -101,6 +103,14 @@ pub struct BibleGraphWorkspaceTimelineAffectOverlayVisual {
     pub arousal: Arousal,
     pub intensity: EmotionalIntensity,
     pub color_rgb: [f32; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BibleGraphWorkspaceTimelinePlayheadVisual {
+    pub position_ms: u64,
+    pub x: f32,
+    pub y: f32,
+    pub height: f32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,8 +175,9 @@ impl BibleGraphRendererApp {
         &mut self,
         projection: BibleGraphWorkspaceProjection,
     ) -> Result<(), BibleGraphRendererError> {
+        let active_timeline_ms = projection.graph.active_timeline_ms;
         self.set_projection(projection.graph)?;
-        self.set_workspace_timeline_projection(projection.timeline);
+        self.set_workspace_timeline_projection(projection.timeline, active_timeline_ms);
         Ok(())
     }
 
@@ -212,14 +223,20 @@ impl BibleGraphRendererApp {
         Ok(())
     }
 
-    fn set_workspace_timeline_projection(&mut self, projection: Option<TimelineRenderProjection>) {
+    fn set_workspace_timeline_projection(
+        &mut self,
+        projection: Option<TimelineRenderProjection>,
+        active_timeline_ms: Option<u64>,
+    ) {
         let scene_stats = projection
             .as_ref()
             .map(timeline_scene_stats)
             .unwrap_or_default();
         let visual_snapshot = projection
             .as_ref()
-            .map(build_workspace_timeline_visual_snapshot)
+            .map(|projection| {
+                build_workspace_timeline_visual_snapshot(projection, active_timeline_ms)
+            })
             .unwrap_or_default();
         let mut timeline_state = self
             .app
@@ -258,6 +275,7 @@ fn timeline_scene_stats(
 
 fn build_workspace_timeline_visual_snapshot(
     projection: &TimelineRenderProjection,
+    active_timeline_ms: Option<u64>,
 ) -> BibleGraphWorkspaceTimelineVisualSnapshot {
     let panel_width = BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_WIDTH;
     let panel_height = BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_HEIGHT;
@@ -389,6 +407,20 @@ fn build_workspace_timeline_visual_snapshot(
             })
         })
         .collect::<Vec<_>>();
+    let playhead = active_timeline_ms
+        .filter(|position_ms| *position_ms <= duration_ms)
+        .map(|position_ms| {
+            let position_ratio = position_ms as f32 / duration_ms as f32;
+            let x = -(panel_width / 2.0)
+                + WORKSPACE_TIMELINE_HORIZONTAL_PADDING
+                + (position_ratio * usable_width);
+            BibleGraphWorkspaceTimelinePlayheadVisual {
+                position_ms,
+                x,
+                y: 0.0,
+                height: (panel_height - (WORKSPACE_TIMELINE_TOP_PADDING * 1.5)).max(1.0),
+            }
+        });
 
     BibleGraphWorkspaceTimelineVisualSnapshot {
         panel_width,
@@ -397,6 +429,7 @@ fn build_workspace_timeline_visual_snapshot(
         clips,
         relationships,
         affect_overlays,
+        playhead,
     }
 }
 

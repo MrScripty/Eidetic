@@ -5,6 +5,7 @@ use crate::native_render::{
     BibleGraphNativeMaterial, BibleGraphNativeSelectionOutlineBillboard,
     BibleGraphNativeSelectionOutlineVisual, BibleGraphNativeWorkspaceTimelineAffectOverlayVisual,
     BibleGraphNativeWorkspaceTimelineClipLabelVisual,
+    BibleGraphNativeWorkspaceTimelinePlayheadVisual,
     BibleGraphNativeWorkspaceTimelineRelationshipVisual,
     BibleGraphNativeWorkspaceTimelineTrackLabelVisual,
 };
@@ -806,6 +807,39 @@ fn native_workspace_timeline_visuals_spawn_projection_derived_affect_overlay_mes
     assert_eq!(affect_visuals[0].affect.valence, Valence::new(400).unwrap());
     assert!(affect_visuals[0].affect.width > 1.0);
     assert!(affect_visuals[0].affect.height > 3.0);
+}
+
+#[cfg(feature = "native_render")]
+#[test]
+fn native_workspace_timeline_visuals_spawn_projection_derived_playhead_mesh() {
+    let mut app = bevy::prelude::App::new();
+    app.add_plugins(BibleGraphNativeRenderPlugin);
+    let mut graph = projection_with_node(BibleGraphNodeId::new("node.character.ada").unwrap());
+    graph.active_timeline_ms = Some(30_000);
+    let mut renderer = BibleGraphRendererApp::new();
+    renderer
+        .set_workspace_projection(BibleGraphWorkspaceProjection {
+            graph,
+            timeline: Some(timeline_projection_with_clip()),
+        })
+        .unwrap();
+    app.world_mut().spawn((
+        BibleGraphNativeWorkspaceTimelineRoot,
+        bevy::prelude::Transform::default(),
+    ));
+
+    rebuild_bible_graph_native_workspace_timeline_visuals(
+        app.world_mut(),
+        &renderer.workspace_timeline_visual_snapshot(),
+    );
+
+    let mut playheads = app
+        .world_mut()
+        .query::<&BibleGraphNativeWorkspaceTimelinePlayheadVisual>();
+    let playhead_visuals = playheads.iter(app.world()).collect::<Vec<_>>();
+    assert_eq!(playhead_visuals.len(), 1);
+    assert_eq!(playhead_visuals[0].playhead.position_ms, 30_000);
+    assert!(playhead_visuals[0].playhead.height > 1.0);
 }
 
 #[cfg(feature = "native_render")]

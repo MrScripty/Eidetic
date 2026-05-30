@@ -41,8 +41,9 @@ use crate::{
     BibleGraphCameraCommand, BibleGraphRendererCommand, BibleGraphRendererError,
     BibleGraphVisual3dEdgeClass,
     BibleGraphWorkspaceTimelineAffectOverlayVisual as BibleGraphWorkspaceTimelineAffectOverlayVisualData,
-    BibleGraphWorkspaceTimelineClipVisual, BibleGraphWorkspaceTimelinePresentation,
-    BibleGraphWorkspaceTimelinePresentationMode,
+    BibleGraphWorkspaceTimelineClipVisual,
+    BibleGraphWorkspaceTimelinePlayheadVisual as BibleGraphWorkspaceTimelinePlayheadVisualData,
+    BibleGraphWorkspaceTimelinePresentation, BibleGraphWorkspaceTimelinePresentationMode,
     BibleGraphWorkspaceTimelineRelationshipVisual as BibleGraphWorkspaceTimelineRelationshipVisualData,
     BibleGraphWorkspaceTimelineTrackVisual, BibleGraphWorkspaceTimelineVisualSnapshot,
     build_bible_graph_visual_3d_snapshot,
@@ -283,6 +284,11 @@ pub struct BibleGraphNativeWorkspaceTimelineRelationshipVisual {
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct BibleGraphNativeWorkspaceTimelineAffectOverlayVisual {
     pub affect: BibleGraphWorkspaceTimelineAffectOverlayVisualData,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct BibleGraphNativeWorkspaceTimelinePlayheadVisual {
+    pub playhead: BibleGraphWorkspaceTimelinePlayheadVisualData,
 }
 
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -2588,6 +2594,32 @@ pub fn rebuild_bible_graph_native_workspace_timeline_visuals(
                     affect.x,
                     affect.y,
                     (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 0.9,
+                ),
+            ))
+            .id();
+        child_entities.push(entity);
+    }
+
+    if let Some(playhead) = snapshot.playhead {
+        let mesh =
+            world
+                .resource_mut::<Assets<Mesh>>()
+                .add(Cuboid::new(2.0, playhead.height, 1.25));
+        let material = world
+            .resource_mut::<Assets<BibleGraphNativeMaterial>>()
+            .add(BibleGraphNativeMaterial {
+                color: LinearRgba::new(0.94, 0.27, 0.27, 0.95),
+            });
+        let entity = world
+            .spawn((
+                BibleGraphNativeWorkspaceTimelineVisualEntity,
+                BibleGraphNativeWorkspaceTimelinePlayheadVisual { playhead },
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::from_xyz(
+                    playhead.x,
+                    playhead.y,
+                    (BIBLE_GRAPH_WORKSPACE_TIMELINE_PANEL_DEPTH / 2.0) + 1.2,
                 ),
             ))
             .id();

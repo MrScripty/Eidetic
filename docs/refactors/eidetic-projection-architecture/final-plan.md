@@ -3983,6 +3983,10 @@ Implementation order:
   geometry from backend timeline affect samples and the native workspace
   renderer draws those overlays as disposable Bevy meshes under the
   camera-anchored timeline panel.
+- Completed: the workspace timeline snapshot now derives an active playhead
+  marker from backend-projected graph workspace playhead context and the native
+  workspace renderer draws it as disposable Bevy geometry under the
+  camera-anchored timeline panel.
 - Remove the separate native timeline renderer host only after the unified
   workspace renderer covers timeline projection, interaction, and command
   behavior.
