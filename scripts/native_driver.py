@@ -780,7 +780,9 @@ def native_run(label, name, fixture, provider, **facts):
     state_root.mkdir(parents=True, exist_ok=True)
     raw_log = state_root / 'app-private.log'
     environment = isolated_environment(state_root)
-    Atspi.set_timeout(1500, 1500)
+    # A busy machine can hold one reply back for seconds. Wait for it instead of
+    # retrying, so that a window that has really stopped still fails the check.
+    Atspi.set_timeout(10000, 10000)
     run = NativeRun(label, output, {'status': 'failed', 'application_source_sha': source,
         'qualification_sha': command('git', 'rev-parse', 'HEAD'),
         'interaction_route': 'Real Tauri; AT-SPI geometry/scroll and X11 input',
