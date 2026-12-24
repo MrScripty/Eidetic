@@ -55,13 +55,15 @@ The AI fills numbered gaps. Code assembles the scene.
   written, so saved-edit fact checks and review proposals cover only that block.
 - Drafts are still stored as `Action` text. Typed output needs a parser that keeps
   exact text and lineage that covers several blocks.
-- Contradictions between the writer's passages, or with the story bible, are not
-  detected. The app must ask about them rather than choose. The check belongs in
-  `ai_generation_service::admit_generation`, where the anchors and the consumed
-  bible facts are both captured and no provider request has been made.
+- Before each generation, code compares a few plain statements in the scene's notes
+  and the writer's passages with known facts. A disagreement becomes a question for
+  the writer. Everything less plain is left to the planning step or missed. See
+  `story_memory/contradictions.rs`.
+- The scene's facts are planned before the gaps are written and saved with them.
+  A refused draft leaves no facts.
 
 ## Revisit Triggers
 
 - Measured models often fail the gap format after one retry.
 - Drafts need to be stored as typed screenplay blocks.
-- Contradiction checks are added.
+- The plain contradiction checks miss too much, or ask too often.

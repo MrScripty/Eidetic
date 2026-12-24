@@ -1,7 +1,7 @@
 # Agent Story Memory Plan
 
-Status: 2026-12-24. Steps 1, 2, 3 and 5 of the order of work are built. No model
-has been run against them, so nothing here says how well one uses the tools.
+Status: 2026-12-24. Steps 1 to 5 of the order of work are built. No model has been
+run against them, so nothing here says how well one uses the tools or writes.
 
 ## Goal
 
@@ -209,6 +209,8 @@ Interface details that matter for small models:
 - **Step 2.** `story_memory` in `eidetic-server`: brief, tools and app services.
 - **Step 3.** `agent_loop`. The 12 old tools, their harness and the graph proposals
   are gone. Their tables and history still open.
+- **Step 4.** Scenes and beats are written from the brief, and save what they
+  settle with their text. Outlines still use the first 200 bible nodes.
 - **Step 5.** The `eidetic-story-mcp` program. It only reads unless started with
   `--allow-writes`.
 
@@ -230,17 +232,45 @@ Changes from the design above, and why:
   2026-07-28, and older clients still use it, so both are answered.
 - Traces are kept in full for the latest 50 runs.
 
-## What step 4 needs
+## How a scene is written
 
-- Call `story_memory::service::scene_brief` for the prompt, in place of the first
-  200 bible nodes.
-- Save the scene's text, its facts and its receipt in one change. The writes in
-  `story_memory` each open their own change today. `record_receipt_in_transaction`
-  is ready to share one; recording facts needs the same split.
-- When a scene is written again, retire the facts the AI stated in it before.
-  Nothing does this yet, so an abandoned plan would stay true.
-- Start agent runs through the backend task supervisor, so that closing the
-  project stops them.
+1. Code asks the writer about plain contradictions between the scene's notes or
+   lines and known facts.
+2. Code reads the brief, the bible entries involved, the script around the scene
+   and the writer's lines in one snapshot.
+3. The model lists what the scene settles. It has the four read tools and
+   `record_facts`, up to 6 turns, 8 calls and 4 minutes.
+4. The model writes the prose. The prompt says what to make true and what is not
+   decided.
+5. Text, facts and receipt are saved in one change, after checking that nothing
+   the scene relied on has changed.
+
+Planning is one setting, on by default. The reasons:
+
+- Facts recovered from finished prose were a large loss in `story-memory-bench`,
+  so the scene states them before it is written.
+- A contradiction found before the prose costs one short call. Found afterwards it
+  costs the whole scene.
+- It usually costs two more model calls for each scene, one to list the facts and
+  one to finish, and never more than six. On local hardware a writer may want speed instead, so it can be
+  turned off. The scene is then written from the brief and settles nothing.
+
+Choices:
+
+- **Late answers are refused, not flagged.** A fact about the scene's people and
+  things that changed during generation may be wrong in the prose, and the writer
+  would have to find where. Facts about others, and facts that start in a later
+  scene, change nothing.
+- **A failed plan keeps the old draft's facts.** They are shown in the prompt as
+  already planned. A plan cut short replaces only the facts it has a new value
+  for. A finished plan replaces them all.
+- **The brief in the prompt has no fixed length.** All parts of the prompt share
+  one budget, because a short scene leaves room that a long script needs.
+- **The recap after each scene is gone.** No prompt used it.
+
+Step 4 of "Writing a scene" above is half built. Code checks the writer's lines. No
+model checks the finished prose against the plan, so a scene can still fail to say
+what it settled.
 
 ## How we will know
 
