@@ -26,7 +26,9 @@ fn a_brief_keeps_now_later_and_undecided_apart() {
             ("action", "Teo says nothing.", false),
         ],
     );
-    let place = story.set(Writer, draft("mara", Kind::Location, "Old Pier", 1));
+    let mut waits = draft("mara", Kind::Location, "Old Pier", 1);
+    waits.until_scene = Some(node(6));
+    let place = story.set(Writer, waits);
     let sister = story.set(Ai, draft("teo", Kind::Trait, "has a sister called Ines", 1));
     let knows = story.set(Writer, draft("mara", Kind::Knows, "Teo sold the boat", 2));
     let sets = story.set(Writer, holds("mara", "key", 3));

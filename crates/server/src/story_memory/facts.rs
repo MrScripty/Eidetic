@@ -204,9 +204,10 @@ const STILL_SAID: &str = "(f.source = 'writer' OR f.stated_scene IS NULL
 
 /// Facts true when `at` scenes have already happened, one per address.
 ///
-/// The rule: a writer's fact that still holds beats an AI or imported one;
-/// after that the latest start wins. The winner is dropped if it has stopped,
-/// and never replaced by an older fact. Events are not state and are left out.
+/// The rule: the writer's latest fact that still holds wins, unless it is not
+/// `firm` and an AI or imported one starts in a later scene. Without a writer's
+/// fact the latest start wins. The winner is dropped if it has stopped, and never
+/// replaced by an older fact. Events are not state and are left out.
 pub(crate) fn current(
     conn: &Connection,
     order: &StoryOrder,
@@ -237,10 +238,37 @@ fn query(
         .collect::<Result<Vec<_>, _>>()?)
 }
 
+/// A writer's fact only the writer can move on from. The rest, such as where
+/// someone is, may change in a later scene unless the writer said until when.
+pub(super) fn firm(fact: &Fact) -> bool {
+    fact.source == StoryFactSource::Writer && (fact.until_scene.is_some() || !fact.kind.moves_on())
+}
+
+/// Which of two facts that still hold is true. `current_sql` states the same rule.
+fn beats(one: &Fact, other: &Fact, order: &StoryOrder) -> bool {
+    let start = |fact: &Fact| start_rank(fact, order);
+    let writers = |fact: &Fact| fact.source == StoryFactSource::Writer;
+    match (writers(one), writers(other)) {
+        (true, false) => firm(one) || start(one) >= start(other),
+        (false, true) => !firm(other) && start(one) > start(other),
+        _ => {
+            (start(one), one.from_order, one.number)
+                > (start(other), other.from_order, other.number)
+        }
+    }
+}
+
 fn current_sql(select: &Select<'_>) -> String {
+    let moves_on = StoryFactKind::ALL
+        .iter()
+        .filter(|kind| kind.moves_on())
+        .map(|kind| format!("'{}'", kind.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
         "WITH touched AS MATERIALIZED ({touched}), started AS (
             SELECT f.number, f.address, f.source = 'writer' AS by_writer, f.from_order,
+                f.until_scene IS NOT NULL OR f.kind NOT IN ({moves_on}) AS firm,
                 COALESCE(:ranks ->> f.from_scene, -1) AS start, :ranks ->> f.until_scene AS stop
             FROM touched t
             CROSS JOIN story_facts f ON f.address = t.address AND f.status = 'current'
@@ -248,11 +276,18 @@ fn current_sql(select: &Select<'_>) -> String {
             WHERE {NAMES_LIVE} AND f.kind <> 'event' AND {STARTED} AND {STILL_SAID}
         ), judged AS (
             SELECT *, COALESCE(stop < :at AND stop >= start, 0) AS stopped FROM started
+        ), led AS (
+            SELECT *, FIRST_VALUE(by_writer AND NOT stopped AND NOT firm) OVER lead AS may_move_on,
+                FIRST_VALUE(start) OVER lead AS lead_start
+            FROM judged WINDOW lead AS (
+                PARTITION BY address
+                ORDER BY by_writer AND NOT stopped DESC, start DESC, from_order DESC, number DESC)
         ), chosen AS (
             SELECT number, stopped, row_number() OVER (
                 PARTITION BY address
-                ORDER BY by_writer AND NOT stopped DESC, start DESC, from_order DESC, number DESC
-            ) AS pick FROM judged
+                ORDER BY NOT by_writer AND may_move_on AND start > lead_start DESC,
+                    by_writer AND NOT stopped DESC, start DESC, from_order DESC, number DESC
+            ) AS pick FROM led
         )
         SELECT {COLUMNS} FROM chosen c CROSS JOIN story_facts f ON f.number = c.number {NAMES}
         WHERE c.pick = 1 AND NOT c.stopped
@@ -264,14 +299,6 @@ fn current_sql(select: &Select<'_>) -> String {
 /// A hold and a "does not hold" by the same person live at two addresses, and
 /// an object someone holds is no longer where it was last put.
 fn settle_holds(facts: Vec<Fact>, order: &StoryOrder) -> Vec<Fact> {
-    let precedence = |fact: &Fact| {
-        (
-            fact.source == StoryFactSource::Writer,
-            start_rank(fact, order),
-            fact.from_order,
-            fact.number,
-        )
-    };
     let holds: HashMap<&str, Vec<&Fact>> = facts.iter().fold(HashMap::new(), |mut map, fact| {
         if let Some(object) = fact.held_object() {
             map.entry(object).or_default().push(fact);
@@ -283,7 +310,7 @@ fn settle_holds(facts: Vec<Fact>, order: &StoryOrder) -> Vec<Fact> {
             return holds[object].iter().any(|other| {
                 other.negated != fact.negated
                     && other.subject.node_id == fact.subject.node_id
-                    && precedence(other) > precedence(fact)
+                    && beats(other, fact, order)
             });
         }
         fact.kind == StoryFactKind::Location
@@ -293,7 +320,7 @@ fn settle_holds(facts: Vec<Fact>, order: &StoryOrder) -> Vec<Fact> {
                 .is_some_and(|holds| {
                     holds.iter().any(|hold| {
                         !hold.negated
-                            && precedence(hold).0 >= precedence(fact).0
+                            && beats(hold, fact, order)
                             && start_rank(hold, order) > start_rank(fact, order)
                     })
                 })
@@ -307,7 +334,7 @@ fn settle_holds(facts: Vec<Fact>, order: &StoryOrder) -> Vec<Fact> {
         .collect()
 }
 
-fn start_rank(fact: &Fact, order: &StoryOrder) -> Option<usize> {
+pub(super) fn start_rank(fact: &Fact, order: &StoryOrder) -> Option<usize> {
     fact.from_scene.and_then(|scene| order.rank(scene))
 }
 
@@ -449,7 +476,7 @@ pub(crate) fn winner<'a>(facts: &[&'a Fact], order: &StoryOrder, at: usize) -> O
                 until < at && start_rank(fact, order).is_none_or(|start| until >= start)
             })
     };
-    facts
+    let begun: Vec<&Fact> = facts
         .iter()
         .copied()
         .filter(|fact| match fact.from_scene {
@@ -462,15 +489,22 @@ pub(crate) fn winner<'a>(facts: &[&'a Fact], order: &StoryOrder, at: usize) -> O
                     .stated_scene
                     .is_none_or(|scene| order.rank(scene).is_some())
         })
-        .max_by_key(|fact| {
-            (
-                fact.source == StoryFactSource::Writer && !stopped(fact),
-                start_rank(fact, order),
-                fact.from_order,
-                fact.number,
-            )
-        })
-        .filter(|fact| !stopped(fact))
+        .collect();
+    let latest = |among: &dyn Fn(&Fact) -> bool| {
+        begun
+            .iter()
+            .copied()
+            .filter(|fact| among(fact))
+            .max_by_key(|fact| (start_rank(fact, order), fact.from_order, fact.number))
+    };
+    let writers = |fact: &Fact| fact.source == StoryFactSource::Writer;
+    let best = match latest(&|fact| writers(fact) && !stopped(fact)) {
+        None => latest(&|_| true),
+        Some(last_word) => latest(&|fact| !writers(fact))
+            .filter(|other| beats(other, last_word, order))
+            .or(Some(last_word)),
+    };
+    best.filter(|fact| !stopped(fact))
 }
 
 pub(crate) fn row_to_fact(row: &Row<'_>) -> rusqlite::Result<Fact> {

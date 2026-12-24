@@ -244,9 +244,15 @@ fn decide(
             }
     };
     let against = known.iter().find(disagrees).filter(|fact| {
-        // The writer may move on from their own fact in a later scene. Two
-        // values for one moment are a question, unless an order was given.
-        !by_writer || (fact.from_scene == span.from && new.draft.from_order.is_none())
+        // Anyone may move on from a passing state in a later scene, and the
+        // writer from any fact of their own. Two values for one moment are a
+        // question, unless the writer gave an order.
+        let same_moment = facts::start_rank(fact, order) == span.from.and_then(|s| order.rank(s));
+        if by_writer {
+            same_moment && new.draft.from_order.is_none()
+        } else {
+            same_moment || facts::firm(fact)
+        }
     });
 
     let status = match against {

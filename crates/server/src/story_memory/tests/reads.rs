@@ -231,12 +231,12 @@ fn the_query_matches_the_plain_rule_on_random_stories() {
         seed ^= seed << 17;
         (seed % u64::from(below)) as u32
     };
-    let kinds = [Kind::Location, Kind::Life, Kind::Trait, Kind::Condition];
+    let kinds = [Kind::Location, Kind::Restraint, Kind::Life, Kind::Condition];
     let mut compared = 0;
-    for _ in 0..12 {
+    for _ in 0..40 {
         let story = Story::new(9);
         let event = story.event.clone();
-        for index in 0..60 {
+        for index in 0..40 {
             let kind = kinds[random(4) as usize];
             let scene = |pick: u32| (pick > 0).then_some(pick);
             let subject = ["mara", "teo"][random(2) as usize];

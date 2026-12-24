@@ -4,7 +4,9 @@ use super::*;
 #[test]
 fn an_ai_fact_never_overrides_a_writers_and_becomes_a_question() {
     let mut story = Story::new(4);
-    let writers = story.set(Writer, draft("mara", Kind::Location, "the harbour", 1));
+    let mut there = draft("mara", Kind::Location, "the harbour", 1);
+    there.until_scene = Some(node(4));
+    let writers = story.set(Writer, there);
     let outcome = story.record(Ai, draft("mara", Kind::Location, "Paris", 2));
     let FactOutcome::AskedWriter { fact, against } = outcome else {
         panic!("{outcome:?}");
@@ -33,6 +35,41 @@ fn an_ai_fact_never_overrides_a_writers_and_becomes_a_question() {
     assert_eq!(story.by_number(fact.number).source, Writer);
     // A second answer from an old screen is refused.
     assert!(answer_question(&mut story.conn, &answer(false), 2).is_err());
+}
+
+#[test]
+fn the_ai_may_move_someone_on_in_a_later_scene_but_not_in_the_writers_own() {
+    let mut story = Story::new(8);
+    story.set(Writer, draft("mara", Kind::Location, "the harbour", 2));
+    assert!(matches!(
+        story.record(Ai, draft("mara", Kind::Location, "Paris", 2)),
+        FactOutcome::AskedWriter { .. }
+    ));
+    story.set(Ai, draft("mara", Kind::Location, "Oslo", 4));
+    assert_eq!(story.true_at(4, "mara"), ["Mara Voss is at the harbour"]);
+    assert_eq!(story.true_at(5, "mara"), ["Mara Voss is at Oslo"]);
+    // The writer's next word on it wins from there on.
+    story.set(Writer, draft("mara", Kind::Location, "the harbour", 6));
+    assert_eq!(story.true_at(6, "mara"), ["Mara Voss is at Oslo"]);
+    assert_eq!(story.true_at(7, "mara"), ["Mara Voss is at the harbour"]);
+}
+
+#[test]
+fn the_ai_must_ask_before_changing_what_does_not_simply_move_on() {
+    for (kind, writers, ais) in [
+        (Kind::Life, "alive", "dead"),
+        (Kind::Health, "lost her left hand", "has a fever"),
+        (Kind::Condition, "a night porter", "unemployed"),
+    ] {
+        let mut story = Story::new(6);
+        story.set(Writer, draft("mara", kind, writers, 1));
+        let before = story.true_at(5, "mara");
+        assert!(matches!(
+            story.record(Ai, draft("mara", kind, ais, 4)),
+            FactOutcome::AskedWriter { .. }
+        ));
+        assert_eq!(story.true_at(5, "mara"), before);
+    }
 }
 
 #[test]

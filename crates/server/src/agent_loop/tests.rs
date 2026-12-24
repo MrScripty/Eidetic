@@ -469,7 +469,9 @@ async fn a_scene_task_saves_facts_and_a_complete_trace() {
 
     let mut story = Story::new(4);
     story.notes(3, "Mara confronts Teo.");
-    let given = story.set(Writer, draft("mara", Kind::Location, "Old Pier", 1));
+    let mut waits = draft("mara", Kind::Location, "Old Pier", 1);
+    waits.until_scene = Some(node(4));
+    let given = story.set(Writer, waits);
     let server = Server::native(vec![
         call(
             "record_facts",

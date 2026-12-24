@@ -62,6 +62,12 @@ impl StoryFactKind {
                 | Self::Appearance
         )
     }
+
+    /// Changes as a story moves along, so a later scene may move on from it
+    /// without contradicting what the writer set earlier.
+    pub fn moves_on(self) -> bool {
+        matches!(self, Self::Location | Self::Holds | Self::Restraint)
+    }
 }
 
 text_enum! {

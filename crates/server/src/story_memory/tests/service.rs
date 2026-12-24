@@ -5,7 +5,9 @@ use crate::story_memory::service;
 #[tokio::test]
 async fn the_app_sees_what_waits_for_the_writer_and_hears_of_changes() {
     let mut story = Story::new(4);
-    let place = story.set(Writer, draft("mara", Kind::Location, "Old Pier", 1));
+    let mut waits = draft("mara", Kind::Location, "Old Pier", 1);
+    waits.until_scene = Some(node(4));
+    let place = story.set(Writer, waits);
     let lost = story.set(Writer, draft("teo", Kind::Health, "broken wrist", 2));
     story
         .place(3, Some(StoryPlacement::Before { scene: node(2) }))

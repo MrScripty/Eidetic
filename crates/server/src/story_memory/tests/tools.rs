@@ -211,14 +211,15 @@ fn entries_that_share_a_name_can_still_be_told_apart() {
 
 #[test]
 fn one_bad_fact_does_not_lose_the_good_ones() {
-    let story = small_story();
+    let mut story = small_story();
+    story.set(Writer, draft("mara", Kind::Life, "alive", 1));
     let mut tools = open(&story);
     let reply = tools.call(
         "record_facts",
         &json!({"scene": "S3", "facts": [
             {"about": "Nobody", "kind": "life", "value": "dead"},
             {"about": "Teo", "kind": "trait", "value": "can't swim", "since": "start"},
-            {"about": "Teo", "kind": "holds", "value": "brass key"}
+            {"about": "Mara", "kind": "life", "value": "dead"}
         ]}),
     );
     assert!(reply.changed);
@@ -227,10 +228,10 @@ fn one_bad_fact_does_not_lose_the_good_ones() {
     assert!(lines[0].starts_with("1. not saved. \"Nobody\" is not in the story bible"));
     assert_eq!(
         lines[1],
-        "2. saved. F2 Teo Lind, trait: can't swim (from the start, said in S3, AI)"
+        "2. saved. F3 Teo Lind, trait: can't swim (from the start, said in S3, AI)"
     );
     assert!(lines[2].starts_with(
-        "3. not used. It disagrees with the writer's F1 Mara Voss holds brass key (since S1, writer)."
+        "3. not used. It disagrees with the writer's F2 Mara Voss is alive (since S1, writer)."
     ));
     assert!(lines[3].starts_with("Send only the facts that were not saved"));
     // It was true from the start, so the first scene has it too.
@@ -238,7 +239,7 @@ fn one_bad_fact_does_not_lose_the_good_ones() {
         "look_up",
         &json!({"about": ["Teo"], "scene": "S1", "kind": "trait"}),
     ));
-    assert!(first.contains("F2 Teo Lind"));
+    assert!(first.contains("F3 Teo Lind"));
 }
 
 #[test]

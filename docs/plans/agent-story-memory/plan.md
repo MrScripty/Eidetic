@@ -218,10 +218,12 @@ Changes from the design above, and why:
   sees, and the project save deletes and re-inserts every node.
 - `scene_brief` and `look_up` list later facts under their own heading. The first
   design left them out, so a scene could contradict one without any warning.
-- An AI fact that disagrees with an active writer's fact becomes a question even
-  when it starts in a later scene. The AI therefore cannot move a character whose
-  place the writer set until the writer accepts it or gives the fact an end. This
-  is the strict reading of rule 5, and the writer may find it too strict.
+- The AI may move on from a writer's `location`, `holds` or `restraint` in a later
+  scene, because people move and things change hands. Asking each time would stop
+  it filling in a story. In the writer's own scene, for a fact the writer gave an
+  end, and for every other kind, a different AI value becomes a question. `health`
+  and `appearance` stay strict because each holds one value: "has a fever" would
+  otherwise replace "lost her left hand".
 - An AI fact is refused if the same fact changed since the agent last read it.
 - Text search uses SQLite's FTS5, which is already in the build.
 - MCP is written by hand, about 160 lines. The protocol dropped its handshake in
