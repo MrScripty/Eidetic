@@ -32,10 +32,8 @@ class BibleFactProvider(ui.FixtureProvider):
     records_lock = threading.Lock()
 
     def contains_expected_context(self, user, kind):
-        if kind == 'recap':
-            return ui.GENERATED_TEXT in user
-        fact = BLUE if kind == 'preview' else RED
-        return (f'profile.tagline: {fact}' in user and ui.MANUAL_TEXT in user
+        fact = f'profile.tagline: {BLUE}' if kind == 'preview' else f'Mara, tagline: {RED}'
+        return (fact in user and ui.MANUAL_TEXT in user
                 and (kind != 'preview' or ui.GENERATED_TEXT in user))
 
 

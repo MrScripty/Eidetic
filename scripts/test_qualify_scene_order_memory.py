@@ -29,7 +29,7 @@ class SceneOrderProviderTests(unittest.TestCase):
         try:
             def send(kind, letters, target):
                 user = ''.join(f'Exact authored scene {letter}.\n\n' for letter in letters)
-                user += "profile.tagline: Mara's umbrella is blue.\n" + target
+                user += ('profile.tagline: ' if kind == 'preview' else 'Mara, tagline: ') + "Mara's umbrella is blue.\n" + target
                 body = {'stream': True, 'messages': [
                     {'role': 'system', 'content': 'targeted screenplay update' if kind == 'preview' else 'Generate'},
                     {'role': 'user', 'content': user},

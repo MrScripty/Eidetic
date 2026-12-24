@@ -30,17 +30,15 @@ class SceneOrderProvider(ui.FixtureProvider):
     records_lock = threading.Lock()
 
     def contains_expected_context(self, user, kind):
-        if kind == 'recap':
-            return GENERATED in user
         expected = ('F', 'E', 'C', 'D') if kind == 'preview' else ('A', 'F', 'C', 'D')
         excluded = 'A' if kind == 'preview' else 'E'
         return (all(f'Exact authored scene {letter}.\n\n' in user for letter in expected)
                 and f'Exact authored scene {excluded}.\n\n' not in user
-                and "profile.tagline: Mara's umbrella is blue." in user
+                and ("profile.tagline: " if kind == 'preview' else 'Mara, tagline: ') + "Mara's umbrella is blue." in user
                 and (kind != 'preview' or (MANUAL in user and 'context_changed' in user)))
 
     def response_text(self, kind):
-        return PROPOSED if kind == 'preview' else 'B waits at the station.' if kind == 'recap' else GENERATED
+        return PROPOSED if kind == 'preview' else GENERATED
 
 
 def scene_order(database):

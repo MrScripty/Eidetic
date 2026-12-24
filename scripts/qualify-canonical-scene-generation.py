@@ -26,7 +26,7 @@ A = 'Exact existing authored scene A.\n\n'
 OUTPUT = 'Synthetic immediate output: Mara waits beside the station.'
 HUMAN = 'Exact human replacement saved during delayed generation.\n\n'
 DELAYED = 'Synthetic delayed response that must not replace human text.'
-HEADER = 'CANONICAL SCREENPLAY CONTEXT (authored text; world interpretations require review):\n'
+HEADER = 'SCRIPT SHOWN JUST AFTER (already written; lead into it):\n'
 # The manual anchor is the only text of scene B the prompt may show. The AI writes
 # the two gaps around it and never returns it.
 SCENE = (
@@ -41,8 +41,6 @@ SUFFIX = SCENE + (
     'nothing else:\n[GAP 1]\nnew text\n[/GAP 1]\n[GAP 2]\nnew text\n[/GAP 2]\n'
     'Leave a gap empty (its two label lines with nothing between them) when nothing is missing '
     "there. Do not include the writer's passages, metadata, comments or explanations.")
-RECAP = (f'Generate a scene recap for this screenplay beat:\n\nSCRIPT:\n{OUTPUT}\n\n{ANCHOR.rstrip()}\n\n'
-         'Produce the scene recap now. Use the exact format specified. Be concise — aim for 100-150 tokens.')
 REFUSAL = 'invalid value: generation target changed; saved screenplay was preserved, generate again from current context'
 
 
@@ -52,26 +50,41 @@ def gap_answer(text):
     return f'[GAP 1]\n{text}\n[/GAP 1]\n[GAP 2]\n[/GAP 2]\n'
 
 
-def serialized_blocks(rows):
-    return ''.join(f'--- document={d} segment={s} block={b} block_revision={br} segment_revision={sr} presentation={start}..{end}ms ---\n{text}\n\n'
-                   for d, s, b, br, sr, start, end, text in rows)
+def shown_script(rows):
+    """Saved scenes as the prompt shows them: their text, a rule between scenes."""
+    shown, segment = '', None
+    for row in rows:
+        if segment not in (None, row[1]):
+            shown += '---\n'
+        segment = row[1]
+        shown += row[-1] if row[-1].endswith('\n') else row[-1] + '\n'
+    return shown + '\n'
 
 
 def exact_context(user, expected):
-    """Exact complete serialized section, including ordered identity/text/revisions.
+    """Exact complete script section, in order.
 
-    Scene B appears only as the gapped scene in SUFFIX, never as context. Fixture
-    projects have no RAG/style sections.
-    A swapped, extra, duplicated or obsolete block therefore cannot pass.
+    Scene B appears only as the gapped scene in SUFFIX, never as context, and is
+    shown before the rest. Fixture projects have no RAG/style sections. A
+    swapped, extra, duplicated or obsolete text therefore cannot pass. Which
+    revisions were shown is on the saved command; see consumed_rows.
     """
     if user.count(HEADER) != 1:
         return False
     before, section = user.split(HEADER)
-    return (section == serialized_blocks(expected) + SUFFIX
+    return (section == shown_script(expected) + SUFFIX
             and before.count(NOTES) == 1
-            and "profile.tagline: Mara's umbrella is blue." in before
+            and "Mara, tagline: Mara's umbrella is blue." in before
             and all(user.count(text) == sum(row[-1] == text for row in expected) + (text == ANCHOR)
                     for text in (ANCHOR, A, OUTPUT, HUMAN, DELAYED)))
+
+
+def consumed_rows(command):
+    """Identity, revisions and text of each block the saved scene was written from."""
+    return [(block['document_id'], block['segment_id'], block['block_id'],
+             block['revision_event_id'], block['segment_revision_event_id'],
+             block['start_ms'], block['end_ms'], block['text'])
+            for block in command['script_inputs']]
 
 
 def context_rows(database, target_segment):
@@ -104,23 +117,21 @@ class CanonicalProvider(ui.FixtureProvider):
         except (ValueError, KeyError, StopIteration, TypeError):
             self.send_error(400)
             return
-        recap = user.startswith('Generate a scene recap for this screenplay beat:')
+        if self.finish_planning(body):
+            return
         with self.records_lock:
             generations = sum(r.get('accepted', False) and r['kind'] == 'generation' for r in self.records)
-            phase = 'recap' if recap else f'generation{generations + 1}'
+            phase = f'generation{generations + 1}'
             expected = self.expected.get(phase)
-            exact = (user == RECAP
-                     if recap else expected is not None and exact_context(user, expected))
-            prior_recap = any(r.get('accepted') and r['phase'] == 'recap' for r in self.records)
-            accepted = (body.get('stream') is True and exact and phase in ('generation1', 'recap', 'generation2')
-                        and (not recap or generations == 1) and (phase != 'generation2' or prior_recap)
+            exact = expected is not None and exact_context(user, expected)
+            accepted = (body.get('stream') is True and exact and phase in ('generation1', 'generation2')
                         and not any(r.get('accepted') and r['phase'] == phase for r in self.records))
-            record = {'kind': 'recap' if recap else 'generation', 'phase': phase,
+            record = {'kind': 'generation', 'phase': phase,
                       'ordered_serialized_context_exact': exact, 'accepted': accepted, 'stream': body.get('stream') is True,
                       'real_model': False, 'user_sha256': hashlib.sha256(user.encode()).hexdigest()}
             if expected is not None:
                 record['expected_block_ids'] = [row[2] for row in expected]
-                record['expected_section_sha256'] = hashlib.sha256(serialized_blocks(expected).encode()).hexdigest()
+                record['expected_section_sha256'] = hashlib.sha256(shown_script(expected).encode()).hexdigest()
             self.records.append(record)
         if not accepted:
             self.send_error(422, 'Exact canonical HTTP fixture request required')
@@ -130,7 +141,7 @@ class CanonicalProvider(ui.FixtureProvider):
             if not self.release.wait(timeout=90):
                 self.send_error(504, 'Native manual edit did not release fixture')
                 return
-        text = 'Synthetic recap: Mara waits beside the station.' if recap else gap_answer(DELAYED if phase == 'generation2' else OUTPUT)
+        text = gap_answer(DELAYED if phase == 'generation2' else OUTPUT)
         data = (f'data: {json.dumps({"choices": [{"delta": {"content": text}}]})}\n\ndata: [DONE]\n\n').encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -224,9 +235,11 @@ def main():
         capture('eidetic-canonical-scene-created.png')
         ui.reveal_button(application, 'Generate', window)
         generated = ui.wait_for('new scene canonical generated output', lambda: next((row for row in ui.blocks(database, b_id) if row[1] == OUTPUT), None))
-        ui.wait_for('completed synthetic recap', lambda: any(r['phase'] == 'recap' and r['accepted'] for r in CanonicalProvider.records))
         command = ui.query(database, "SELECT payload_json FROM commands WHERE payload_type='script.generate_block' ORDER BY rowid DESC LIMIT 1")[0][0]
-        binding = json.loads(command)['target_binding']
+        command = json.loads(command)
+        if consumed_rows(command) != CanonicalProvider.expected['generation1']:
+            raise RuntimeError('Generated command does not record the exact script it was shown')
+        binding = command['target_binding']
         if binding['node_id'] != b_id or binding['notes'] != NOTES or binding['segment_revision_event_id'] != anchor[2] or binding['block_revision_event_id'] is not None:
             raise RuntimeError('Generated command lost exact canonical admission custody')
         if ui.blocks(database, a_id) != original_a or anchor not in ui.blocks(database, b_id): raise RuntimeError('Initial generation changed human screenplay')

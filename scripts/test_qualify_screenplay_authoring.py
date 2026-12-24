@@ -53,15 +53,13 @@ class FixtureProviderTests(unittest.TestCase):
 
     def post(self, kind, context=None, stream=True):
         """Send production-shaped prompts to the actual HTTP fixture handler."""
-        expected = {'generation': driver.MANUAL_TEXT, 'recap': driver.GENERATED_TEXT,
-                    'preview': driver.EDITED_TEXT}
+        expected = {'generation': driver.MANUAL_TEXT, 'preview': driver.EDITED_TEXT}
         if context is None:
             context = expected[kind]
         system = 'Make a targeted screenplay update.' if kind == 'preview' else 'Write a scene.'
-        prefix = 'Generate a scene recap for this screenplay beat:\n' if kind == 'recap' else ''
         body = {'stream': stream, 'messages': [
             {'role': 'system', 'content': system},
-            {'role': 'user', 'content': prefix + context},
+            {'role': 'user', 'content': context},
         ]}
         connection = HTTPConnection(*self.server.server_address, timeout=5)
         try:
@@ -74,7 +72,6 @@ class FixtureProviderTests(unittest.TestCase):
 
     def test_happy_path_streams_exact_fixture_text_and_records_acceptance(self):
         expected = {'generation': driver.GENERATED_TEXT,
-                    'recap': 'Eli waits at the station with Mara and the red umbrella.',
                     'preview': driver.PROPOSED_TEXT}
         for kind, text in expected.items():
             with self.subTest(kind=kind):
@@ -92,16 +89,16 @@ class FixtureProviderTests(unittest.TestCase):
                 })
         driver.require_accepted_preview(driver.FixtureProvider.records)
 
-    def test_rejected_context_does_not_consume_kind_or_three_acceptance_limit(self):
-        for kind in ('generation', 'recap', 'preview'):
+    def test_rejected_context_does_not_consume_kind_or_two_acceptance_limit(self):
+        for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind, context='Incorrect context')[0], 422)
                 self.assertEqual(self.post(kind)[0], 200)
         records = driver.FixtureProvider.records
-        self.assertEqual(len(records), 6)
-        self.assertEqual([r['accepted'] for r in records], [False, True] * 3)
+        self.assertEqual(len(records), 4)
+        self.assertEqual([r['accepted'] for r in records], [False, True] * 2)
         self.assertEqual([r['contains_exact_expected_context'] for r in records],
-                         [False, True] * 3)
+                         [False, True] * 2)
         driver.require_accepted_preview(records)
 
     def test_non_streaming_requests_are_rejected_without_poisoning_valid_retry(self):
@@ -115,13 +112,25 @@ class FixtureProviderTests(unittest.TestCase):
         self.assertEqual(len(driver.FixtureProvider.records), 5)
         self.assertIs(driver.FixtureProvider.records[-1]['accepted'], True)
 
+    def test_planning_is_finished_and_takes_no_slot(self):
+        body = {'stream': False, 'tools': [], 'messages': [{'role': 'user', 'content': 'Plan'}]}
+        connection = HTTPConnection(*self.server.server_address, timeout=5)
+        connection.request('POST', '/v1/chat/completions', json.dumps(body),
+                           {'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        reply = json.loads(response.read())
+        connection.close()
+        call = reply['choices'][0]['message']['tool_calls'][0]['function']
+        self.assertEqual((response.status, call['name']), (200, 'finish'))
+        self.assertEqual(driver.FixtureProvider.records, [])
+
     def test_accepted_kind_duplicates_stay_rejected_and_preserved(self):
-        for kind in ('generation', 'recap', 'preview'):
+        for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind)[0], 200)
                 self.assertEqual(self.post(kind)[0], 422)
         records = driver.FixtureProvider.records
-        self.assertEqual([r['accepted'] for r in records], [True, False] * 3)
+        self.assertEqual([r['accepted'] for r in records], [True, False] * 2)
         self.assertTrue(all(r['contains_exact_expected_context'] for r in records))
         with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):
             driver.require_accepted_preview(records)
@@ -139,7 +148,7 @@ class FixtureProviderTests(unittest.TestCase):
                            [{'kind': 'preview', 'accepted': 1}],
                            [{'kind': 'generation', 'accepted': True}],
                            [{'kind': 'preview', 'accepted': True},
-                            {'kind': 'recap', 'accepted': True}])
+                            {'kind': 'generation', 'accepted': True}])
         for records in invalid_records:
             with self.subTest(records=records):
                 with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):

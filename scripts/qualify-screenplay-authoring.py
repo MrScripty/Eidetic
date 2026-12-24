@@ -230,11 +230,30 @@ class FixtureProvider(BaseHTTPRequestHandler):
         pass
 
     def contains_expected_context(self, user, kind):
-        required = EDITED_TEXT if kind == 'preview' else GENERATED_TEXT if kind == 'recap' else MANUAL_TEXT
+        required = EDITED_TEXT if kind == 'preview' else MANUAL_TEXT
         return required in user
 
     def response_text(self, kind):
-        return PROPOSED_TEXT if kind == 'preview' else 'Eli waits at the station with Mara and the red umbrella.' if kind == 'recap' else GENERATED_TEXT
+        return PROPOSED_TEXT if kind == 'preview' else GENERATED_TEXT
+
+    def finish_planning(self, body):
+        """End the short planning run before a scene's prose; nothing is settled.
+
+        Only a request that offers tools is planning. It is not evidence, so it
+        takes no accepted slot.
+        """
+        if body.get('stream') is True or 'tools' not in body:
+            return False
+        call = {'id': 'fixture', 'type': 'function',
+                'function': {'name': 'finish', 'arguments': '{"summary": "Nothing lasting."}'}}
+        data = json.dumps({'choices': [{'message': {'content': None, 'tool_calls': [call]},
+                                        'finish_reason': 'tool_calls'}]}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        return True
 
     def do_GET(self):
         if self.path != '/v1/models':
@@ -253,12 +272,13 @@ class FixtureProvider(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         body = json.loads(self.rfile.read(size))
+        if self.finish_planning(body):
+            return
         messages = body.get('messages', [])
         system = next((m['content'] for m in messages if m.get('role') == 'system'), '')
         user = next((m['content'] for m in messages if m.get('role') == 'user'), '')
         preview = 'targeted screenplay update' in system
-        recap = user.startswith('Generate a scene recap for this screenplay beat:')
-        kind = 'preview' if preview else 'recap' if recap else 'generation'
+        kind = 'preview' if preview else 'generation'
         record = {'kind': kind,
                   'contains_exact_expected_context': self.contains_expected_context(user, kind),
                   'stream': body.get('stream') is True,
@@ -268,7 +288,7 @@ class FixtureProvider(BaseHTTPRequestHandler):
         with self.records_lock:
             accepted = [r for r in self.records if r.get('accepted') is True]
             record['accepted'] = (not any(r['kind'] == kind for r in accepted)
-                                  and len(accepted) < 3 and record['stream']
+                                  and len(accepted) < 2 and record['stream']
                                   and record['contains_exact_expected_context'])
             self.records.append(record)
         if not record['accepted']:
