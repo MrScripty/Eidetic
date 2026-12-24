@@ -23,7 +23,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      EIDETIC_CAPTURE_SOURCE: 55536fa85fb91b0673d94e97b9f06b7297f23b12
+      EIDETIC_CAPTURE_SOURCE: f58830b94aced14dd85638b9b6ac3dd8aa4b650f
     steps:
       - uses: actions/checkout@v4
         with:
