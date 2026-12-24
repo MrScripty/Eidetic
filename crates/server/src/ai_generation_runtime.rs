@@ -2,24 +2,27 @@ use std::path::PathBuf;
 
 use eidetic_core::ai::backend::{GenerateRequest, RagChunk};
 use eidetic_core::contracts::{
-    CommandEnvelope, CommandId, GenerateScriptBlockCommand, ScriptAnchor, ScriptBlock,
-    ScriptContextBlock, ScriptDocumentId, ScriptSegmentStatus, ScriptSpanProvenance,
-    SetScriptBlockCommand,
+    BibleNodeNameInput, CommandEnvelope, CommandId, GenerateScriptBlockCommand, SceneMemoryInput,
+    ScriptAnchor, ScriptBlock, ScriptContextBlock, ScriptDocumentId, ScriptGenerationTarget,
+    ScriptSegmentStatus, ScriptSpanProvenance, SetScriptBlockCommand, StoryFactStamp,
+    StoryReliance,
 };
-use eidetic_core::timeline::node::{ContentStatus, NodeId};
+use eidetic_core::timeline::node::{ContentStatus, NodeId, StoryLevel};
 use futures::StreamExt;
 use uuid::Uuid;
 
+use crate::agent_loop::{End, service as planning};
 use crate::ai_backends::Backend;
 use crate::embeddings::{Embedding, EmbeddingClient};
-use crate::prompt_format::build_chat_prompt;
+use crate::history_store::HistoryStoreError;
+use crate::prompt_format::{ChatPrompt, build_chat_prompt};
+use crate::scene_prompt;
 use crate::script_document_command;
 use crate::script_gap_output::{self, GapPreview, GapRejection};
 use crate::script_scene_layout::{self, SceneLayout};
 use crate::state::{AppState, ServerEvent};
+use crate::story_memory::plan::PlannedScene;
 use crate::timeline_node_store;
-
-use crate::ai_service::active_sqlite_project;
 
 #[derive(Default)]
 struct GenerationInputs {
@@ -34,6 +37,8 @@ struct GenerationInputs {
     bible_context_scope: Option<eidetic_core::contracts::BibleContextScope>,
     script_context_scope: Option<eidetic_core::contracts::ScriptContextScope>,
     target_binding: Option<eidetic_core::contracts::ScriptGenerationTarget>,
+    /// Story memory's side of a scene or beat.
+    story: Option<SceneMemoryInput>,
     session_id: Option<Uuid>,
 }
 
@@ -101,8 +106,20 @@ pub(crate) async fn run_generation(
         &mut request,
     )
     .await;
-    let first_prompt = build_chat_prompt(&request);
+    let prepared = if scene_prompt::writes_prose(request.target_node.level) {
+        prepare_prose(&state, &config, &project_path, &mut request, session_id).await
+    } else {
+        Ok((build_chat_prompt(&request), None))
+    };
+    let (first_prompt, story) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
+            return;
+        }
+    };
     let mut inputs = GenerationInputs {
+        story,
         arc_description_applicability: request.arc_description_applicability,
         timeline_title_inputs: request.timeline_title_inputs,
         ancestor_notes_inputs: request.ancestor_notes_inputs,
@@ -162,7 +179,17 @@ pub(crate) async fn run_generation(
                 rejected.reason
             ))
         } else {
-            target_refusal(&state, &project_path, &rejected.inputs).await
+            let story = rejected.inputs.story.as_ref();
+            check_target(
+                &state,
+                &project_path,
+                session_id,
+                rejected.inputs.target_binding.clone(),
+                story.map(|story| (story.scene, story.reliance.clone())),
+                Vec::new(),
+            )
+            .await
+            .err()
         };
         if let Some(refusal) = refusal {
             handle_generation_failure(&state, project_path, node_id, node_uuid, refusal).await;
@@ -176,27 +203,141 @@ pub(crate) async fn run_generation(
     }
 }
 
-async fn target_refusal(
+/// Plan the scene, check that nothing it rests on has moved on meanwhile, and
+/// build the one prompt that asks for its prose.
+async fn prepare_prose(
+    state: &AppState,
+    config: &crate::state::AiConfig,
+    project_path: &std::path::Path,
+    request: &mut GenerateRequest,
+    session_id: Uuid,
+) -> Result<(ChatPrompt, Option<SceneMemoryInput>), String> {
+    let mut plan = None;
+    let mut looked_up = Vec::new();
+    if config.plan_scenes && request.story_brief.is_some() {
+        if let Some((planned, given)) = plan_scene(state, config, project_path, request).await {
+            scene_prompt::add_plan(request, &planned);
+            looked_up = given;
+            plan = Some(planned);
+        }
+        let reliance = request.story_brief.as_mut().map(|brief| {
+            let about = &brief.reliance.about_entries;
+            brief.reliance.looked_up = looked_up
+                .iter()
+                .filter(|given| !about.iter().any(|known| known.fact == given.fact))
+                .copied()
+                .collect();
+            (brief.scene, brief.reliance.clone())
+        });
+        let entries = plan.as_ref().map_or(&[][..], |plan| &plan.entries);
+        let names = check_target(
+            state,
+            project_path,
+            session_id,
+            request.generation_target.clone(),
+            reliance,
+            entries.to_vec(),
+        )
+        .await?;
+        let inputs = request.bible_node_name_inputs.get_or_insert_default();
+        for name in names {
+            if !inputs.iter().any(|input| input.node_id == name.node_id) {
+                inputs.push(name);
+            }
+        }
+    }
+    let prompt = scene_prompt::fit(request, scene_prompt::budget(config))?;
+    let Some(brief) = &request.story_brief else {
+        return Ok((prompt, None));
+    };
+    let mut given = scene_prompt::given(request);
+    given.extend(looked_up.iter().map(|fact| fact.fact));
+    given.sort_unstable();
+    given.dedup();
+    let story = SceneMemoryInput {
+        scene: brief.scene,
+        brief: scene_prompt::brief_text(request),
+        given,
+        reliance: brief.reliance.clone(),
+        plan: plan.map(|planned| planned.plan),
+    };
+    Ok((prompt, Some(story)))
+}
+
+/// Ask what the scene settles. Whatever goes wrong here, the scene can still be
+/// written from its brief.
+async fn plan_scene(
+    state: &AppState,
+    config: &crate::state::AiConfig,
+    project_path: &std::path::Path,
+    request: &GenerateRequest,
+) -> Option<(PlannedScene, Vec<StoryFactStamp>)> {
+    let target = &request.target_node;
+    let beat = (target.level == StoryLevel::Beat).then(|| {
+        let notes = match target.content.notes.trim() {
+            "" => "it has no note, so go by the writer's lines in it",
+            notes => notes,
+        };
+        format!("Plan only the beat \"{}\" of it: {notes}", target.name)
+    });
+    let (planned, problem) = match planning::plan_scene(config, project_path, target.id, beat).await
+    {
+        Ok(planning) => {
+            let problem = match &planning.outcome.end {
+                End::Finished | End::Cancelled => None,
+                End::OutOf(limit) => Some(format!("it ran out of {limit:?}").to_lowercase()),
+                End::Failed(reason) => Some(reason.clone()),
+            };
+            (planning.planned.map(|plan| (plan, planning.given)), problem)
+        }
+        Err(problem) => (None, Some(problem)),
+    };
+    if let Some(problem) = &problem {
+        tracing::warn!("planning for node {} was cut short: {problem}", target.id.0);
+    }
+    let lines = |pick: fn(&PlannedScene) -> &Vec<String>| {
+        planned
+            .as_ref()
+            .map(|(plan, _)| pick(plan).clone())
+            .unwrap_or_default()
+    };
+    let _ = state.events_tx.send(ServerEvent::GenerationPlanned {
+        node_id: target.id.0,
+        settles: lines(|plan| &plan.settles),
+        questions: lines(|plan| &plan.leave_out),
+        problem,
+    });
+    planned
+}
+
+/// Refuse a scene that can no longer be saved before paying for its prose. Also
+/// reads the receipts of the names a plan brought in.
+async fn check_target(
     state: &AppState,
     project_path: &std::path::Path,
-    inputs: &GenerationInputs,
-) -> Option<String> {
-    if inputs
-        .session_id
-        .is_some_and(|id| id != *state.project_session_id.lock())
-    {
-        return Some("generation project session changed; saved screenplay was preserved".into());
+    session_id: Uuid,
+    binding: Option<ScriptGenerationTarget>,
+    reliance: Option<(NodeId, StoryReliance)>,
+    entries: Vec<String>,
+) -> Result<Vec<BibleNodeNameInput>, String> {
+    if session_id != *state.project_session_id.lock() {
+        return Err("generation project session changed; saved screenplay was preserved".into());
     }
-    let binding = inputs.target_binding.clone()?;
     let path = project_path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let conn = crate::sqlite::open_write_connection(&path).map_err(|e| e.to_string())?;
-        crate::script_generation_target::validate_admission(&conn, &binding)
-            .map_err(|error| error.to_string())
+        let conn = crate::sqlite::open_write_connection(&path)?;
+        let tx = conn.unchecked_transaction()?;
+        if let Some(binding) = &binding {
+            crate::script_generation_target::validate_admission(&tx, binding)?;
+        }
+        if let Some((scene, reliance)) = &reliance {
+            crate::story_memory::plan::check_reliance(&tx, *scene, reliance)?;
+        }
+        crate::ai_context_projection::capture_names(&tx, &entries)
     })
     .await
-    .unwrap_or_else(|error| Err(format!("generation target check failed: {error}")))
-    .err()
+    .map_err(|error| format!("generation target check failed: {error}"))?
+    .map_err(|error: HistoryStoreError| error.to_string())
 }
 
 async fn finish_generation_stream(
@@ -257,7 +398,17 @@ async fn attach_rag_context(
     }
     let embed_client =
         EmbeddingClient::new(&config.base_url, crate::state::constants::EMBEDDING_MODEL);
-    match embed_client.embed(&request.target_node.content.notes).await {
+    // Without a note, the writer's own lines say what the scene is about.
+    let about = match request.target_node.content.notes.trim() {
+        "" => request
+            .user_written_anchors
+            .iter()
+            .map(|anchor| anchor.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        notes => notes.to_owned(),
+    };
+    match embed_client.embed(&about).await {
         Ok(query_embedding) => {
             attach_rag_embedding(state, project_path, scope, &query_embedding, request)
         }
@@ -361,20 +512,11 @@ async fn restore_generation_status(
     let result = tokio::task::spawn_blocking(move || {
         let mut conn = crate::sqlite::open_write_connection(&path)?;
         let tx = conn.transaction()?;
-        let Some(node) = timeline_node_store::load_node_ancestor_stack(&tx, node_id)?
-            .into_iter().find(|node| node.id == node_id) else { return Ok(None); };
-        let saved: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM script_segments s JOIN script_blocks b ON b.segment_id=s.id
-             WHERE s.source_node_id=?1 AND s.document_id='script.document.main' AND s.deleted_event_id IS NULL AND b.deleted_event_id IS NULL)",
-            [node_id.0.to_string()], |row| row.get(0),
-        )?;
-        let status = if saved { ContentStatus::HasContent } else if node.content.notes.is_empty() {
-            ContentStatus::Empty
-        } else { ContentStatus::NotesOnly };
-        timeline_node_store::update_node_content_status(&tx, node_id, status)?;
+        let status = timeline_node_store::restore_node_content_status(&tx, node_id)?;
         tx.commit()?;
-        Ok::<_, crate::history_store::HistoryStoreError>(Some(status))
-    }).await;
+        Ok::<_, HistoryStoreError>(status)
+    })
+    .await;
     match result {
         Ok(Ok(Some(status))) => {
             set_project_node_status(state, node_id, status);
@@ -410,14 +552,16 @@ async fn persist_successful_generation(
         state.generating.lock().remove(&node_uuid);
         return;
     }
-    let scene_text =
-        match persist_generated_scene(project_path.clone(), node_uuid, gap_texts, inputs).await {
-            Ok(scene_text) => scene_text,
-            Err(error) => {
-                handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
-                return;
-            }
-        };
+    let settles_facts = inputs
+        .story
+        .as_ref()
+        .is_some_and(|story| story.plan.is_some());
+    if let Err(error) =
+        persist_generated_scene(project_path.clone(), node_uuid, gap_texts, inputs).await
+    {
+        handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
+        return;
+    }
     set_project_node_status(&state, node_id, ContentStatus::HasContent);
     let _ = state
         .events_tx
@@ -426,13 +570,15 @@ async fn persist_successful_generation(
         .events_tx
         .send(ServerEvent::NodeUpdated { node_id: node_uuid });
     let _ = state.events_tx.send(ServerEvent::ScriptChanged);
+    if settles_facts {
+        let _ = state.events_tx.send(ServerEvent::BibleChanged);
+    }
     state.trigger_save();
     drop(session);
-    generate_scene_recap(&state, node_uuid, &scene_text).await;
     state.generating.lock().remove(&node_uuid);
 }
 
-fn set_project_node_status(state: &AppState, node_id: NodeId, status: ContentStatus) {
+pub(crate) fn set_project_node_status(state: &AppState, node_id: NodeId, status: ContentStatus) {
     let mut project_guard = state.project.lock();
     if let Some(project) = project_guard.as_mut()
         && let Ok(node) = project.timeline.node_mut(node_id)
@@ -448,14 +594,13 @@ struct GeneratedScriptMetadata {
     end_ms: u64,
 }
 
-/// Save the assembled scene and return its complete text, writer's passages
-/// included.
+/// Save the assembled scene with everything it rests on and settles.
 async fn persist_generated_scene(
     project_path: PathBuf,
     node_uuid: Uuid,
     gap_texts: Vec<String>,
     inputs: GenerationInputs,
-) -> Result<String, String> {
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let mut conn = crate::sqlite::open_write_connection(&project_path)
             .map_err(|error| error.to_string())?;
@@ -482,7 +627,6 @@ async fn persist_generated_scene(
         let scene = SceneLayout::read(&blocks)
             .and_then(|layout| layout.assemble(node.id, &gap_texts, command_id))
             .map_err(|error| error.to_string())?;
-        let scene_text = scene.text();
         let command = generated_script_block_command(
             command_id,
             node_uuid,
@@ -494,6 +638,7 @@ async fn persist_generated_scene(
             &CommandEnvelope {
                 id: command.id,
                 payload: GenerateScriptBlockCommand {
+                    story: inputs.story,
                     gap_texts: Some(gap_texts),
                     arc_description_applicability: inputs.arc_description_applicability,
                     timeline_title_inputs: inputs.timeline_title_inputs,
@@ -512,7 +657,7 @@ async fn persist_generated_scene(
             0,
         )
         .map_err(|error| error.to_string())?;
-        Ok(scene_text)
+        Ok(())
     })
     .await
     .map_err(|error| format!("script persistence task failed: {error}"))?
@@ -559,84 +704,6 @@ fn generated_script_block_command(
             sort_order: block.sort_order,
         },
     })
-}
-
-async fn generate_scene_recap(state: &AppState, node_uuid: Uuid, script: &str) {
-    use crate::prompt_format::build_recap_prompt;
-
-    let node_id = NodeId(node_uuid);
-    let (project_path, preceding_recap) = {
-        let (project, project_path) = match active_sqlite_project(state).await {
-            Ok(project) => project,
-            Err(_) => {
-                return;
-            }
-        };
-
-        let siblings = project.timeline.siblings_of(node_id);
-        let node = match project.timeline.node(node_id) {
-            Ok(n) => n,
-            Err(_) => return,
-        };
-        let preceding_recap = siblings
-            .iter()
-            .rfind(|s| s.time_range.end_ms <= node.time_range.start_ms)
-            .and_then(|s| s.content.scene_recap.clone());
-        (project_path, preceding_recap)
-    };
-
-    let config = state.ai_config.lock().clone();
-    let backend = Backend::from_config(&config);
-    let mut recap_config = config.clone();
-    recap_config.max_tokens = 512;
-
-    let prompt = build_recap_prompt(script, preceding_recap.as_deref());
-    let recap_text = match backend.generate_full(&prompt, &recap_config).await {
-        Ok(text) => text.trim().to_string(),
-        Err(e) => {
-            tracing::warn!("Scene recap generation failed for node {node_uuid}: {e}");
-            return;
-        }
-    };
-
-    if recap_text.is_empty() {
-        tracing::warn!("Scene recap was empty for node {node_uuid}");
-        return;
-    }
-
-    if let Err(error) = persist_node_scene_recap(project_path, node_id, recap_text.clone()).await {
-        tracing::warn!("Failed to persist scene recap for node {node_uuid}: {error}");
-    }
-    {
-        let mut project_guard = state.project.lock();
-        if let Some(project) = project_guard.as_mut()
-            && let Ok(node) = project.timeline.node_mut(node_id)
-        {
-            node.content.scene_recap = Some(recap_text);
-        }
-    }
-
-    let _ = state
-        .events_tx
-        .send(ServerEvent::NodeUpdated { node_id: node_uuid });
-    state.trigger_save();
-
-    tracing::info!("Scene recap generated for node {node_uuid}");
-}
-
-async fn persist_node_scene_recap(
-    project_path: PathBuf,
-    node_id: NodeId,
-    scene_recap: String,
-) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        let conn = crate::sqlite::open_write_connection(&project_path)
-            .map_err(|error| error.to_string())?;
-        timeline_node_store::update_node_scene_recap(&conn, node_id, scene_recap)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| format!("scene recap persistence task failed: {error}"))?
 }
 
 #[cfg(test)]

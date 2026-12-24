@@ -6,6 +6,7 @@ mod facts;
 pub mod mcp;
 mod names;
 mod order;
+pub(crate) mod plan;
 pub(crate) mod read;
 mod record;
 mod render;

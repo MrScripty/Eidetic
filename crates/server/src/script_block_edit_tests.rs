@@ -224,10 +224,6 @@ fn manual_edit_reopens_exact_text_and_reaches_canonical_prompt_context() {
     let project = eidetic_core::Template::MultiCam.build_project("Context");
     let target = project.timeline.nodes[0].id;
     let mut request = eidetic_core::ai::prompt::build_generate_request(&project, target).unwrap();
-    request
-        .surrounding_context
-        .preceding_scripts
-        .push("OLD NODE SCRIPT".into());
     crate::ai_script_context::attach_script_context(&mut request, evidence);
     let prompt = crate::prompt_format::build_chat_prompt(&request);
     assert!(prompt.user.contains(text));
@@ -244,7 +240,6 @@ fn manual_edit_reopens_exact_text_and_reaches_canonical_prompt_context() {
         command.payload.expected_revision_event_id.0
     )));
     assert!(!prompt.user.contains("Ada leaves in rain."));
-    assert!(!prompt.user.contains("OLD NODE SCRIPT"));
     drop(conn);
     std::fs::remove_file(path).unwrap();
 }

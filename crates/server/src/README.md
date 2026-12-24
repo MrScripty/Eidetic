@@ -9,7 +9,7 @@ domain model in `eidetic-core`.
 | File/Folder | Description |
 |-------------|-------------|
 | `lib.rs` | Backend runtime module root consumed by binaries, tests, and future desktop bindings. |
-| `backend_task.rs` | Backend task supervisor that reaps observed completions during normal admission and owns unfinished work through shutdown. |
+| `backend_task.rs` | Backend task supervisor that reaps observed completions during normal admission, stops tasks by name, and owns unfinished work through shutdown. |
 | `sqlite.rs` | Shared SQLite connection setup for write-capable project database access. |
 | `persistence.rs` | SQLite project persistence and project listing. |
 | `project_service.rs` | Host-neutral project lifecycle, with outgoing document persistence and committed source snapshots for Save As. |
@@ -58,8 +58,10 @@ domain model in `eidetic-core`.
 | `story_memory/` | Story facts by scene, scene briefs, and the tools agents use to read and record them. |
 | `ai_temporal_context.rs` | Deterministic per-field fictional-time resolution before prompt construction; excludes future assertions and rejects same-time conflicts. |
 | `ai_temporal_context_tests.rs` | Sparse inheritance, ordering, conflict, duplicate and cleared-value temporal regressions. |
-| `ai_generation_service.rs` | Host-neutral streaming script generation and batch generation orchestration consumed by Tauri commands. |
-| `ai_generation_runtime.rs` | Supervised AI generation runtime for streaming, status persistence, script block writes, and recap generation. |
+| `ai_generation_service.rs` | Starting one or a batch of generations: what a node needs, the questions code can ask, one captured context, batches in story order, and stopping when the project closes. |
+| `ai_generation_runtime.rs` | One generation from plan to saved text: planning, prompt, streaming, one retry, and one change that saves the scene with its facts and receipt. |
+| `scene_prompt.rs` | The prompt for a scene's or beat's prose, and the one size budget that everything in it shares. |
+| `scene_generation_tests/` | Whole stories generated against a synthetic model server. |
 | `ai_generation_stream_tests.rs` | Provider-independent stream error, successful EOF, empty output and progress regressions. |
 | `ai_generation_runtime_tests.rs` | Native AppState/SQLite regressions for failed-stream lineage preservation, generation cleanup and captured-input persistence after an intervening edit. |
 | `affect_service.rs` | Host-neutral affect command/projection behavior over backend-owned affect storage. |
@@ -257,7 +259,7 @@ Saved-project listings read modification metadata from project.db, so editing an
   screenplay context: target/intersecting segments plus up to two preceding and
   two following segments in presentation order. Every block carries its source
   segment/block IDs and their exact write events. These coordinates do not resolve
-  fictional time. Legacy node script text and unbound recaps are omitted from this
+  fictional time. Legacy node script text and stored recaps are omitted from this
   path. This slice does not infer or accept world updates or mark dependent scripts stale.
 - Timeline command admission captures the database path and fallback project
   mirror under the project guard before loading persisted state. Failed loads
@@ -701,7 +703,7 @@ Canonical clip title saving records the exact old/new name through existing
 UserEdit history and rejects stale/ABA reads under the shared timeline writer guard.
 
 `timeline_title_lineage` captures precisely the selected, ancestor, sibling and
-recap titles actually supplied before provider I/O. Existing graph edges and
+brief titles actually supplied before provider I/O. Existing graph edges and
 proposal bindings support exact impact, stale/ABA refusal, historical/current or
 owned-deletion evidence, and explicit acceptance with refreshed consumed lineage.
 
@@ -724,3 +726,27 @@ The shared `script_document_command::block_revision` records the canonical
 another kind delta; Change Review receives unique field keys and replay retains
 the original revision. Missing-draft copies preserve the authored draft type,
 while explicit creation remains the canonical Save authority.
+
+## Scenes written from story memory
+
+`scene_prompt` builds the prompt for scenes and beats from the story memory brief
+and only the bible entries the scene involves. Outlines keep the wider bible and
+the prose instructions in `prompt_format`. A scene or beat can start from a note
+or from the writer's own lines. Outlines need a note.
+
+One budget covers the whole prompt: `AiConfig.context_tokens` less the answer. The
+least relevant context goes first, in the order listed in `leave_one_out`. The
+writer's passages and facts and the scene's notes never go. When those alone are
+too large, the generation is refused with the reason. What is left out is removed
+from the request as well, so receipts record what was sent.
+
+`AiConfig.plan_scenes` asks what the scene settles before its prose is written. A
+plan is never stored by itself. `script_document_command` saves it with the text
+through `story_memory::plan`, or saves neither. A failed plan does not stop the
+scene.
+
+A late answer is refused when a fact about the scene's people and things has
+changed, or a fact the planner looked up. Other facts may change freely.
+
+Rejected: a recap written after each scene. It cost a model call, and no prompt
+read it. Facts settled by the scene carry the same information and can be checked.

@@ -125,7 +125,8 @@ async fn prepare(state: &AppState) -> Result<serde_json::Value, Box<dyn std::err
         CommandEnvelope::new(SetTimelineNodeNotesCommand {
             expected: None,
             node_id: b,
-            notes: "B waits at the station; consume only supplied screenplay evidence.".into(),
+            notes: "B waits at the station with Mara; consume only supplied screenplay evidence."
+                .into(),
         }),
     )
     .await?;

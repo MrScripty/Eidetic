@@ -1,4 +1,5 @@
 use super::*;
+use crate::ai_service::active_sqlite_project;
 use crate::project_service::replace_active_project;
 use eidetic_core::{Error, Template};
 use futures::stream;
@@ -106,7 +107,7 @@ async fn save_generated(
     node_uuid: Uuid,
     text: String,
     mut inputs: GenerationInputs,
-) -> Result<String, String> {
+) -> Result<(), String> {
     if inputs.target_binding.is_none() {
         inputs.target_binding = Some(captured_target(&path, node_uuid));
     }

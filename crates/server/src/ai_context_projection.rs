@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use eidetic_core::contracts::{
     AiBibleContextEdge, AiBibleContextField, AiBibleContextNode, AiBibleContextProjection,
-    BibleGraphEdge, BibleGraphEdgeId, BibleGraphNode, BibleGraphPartProjection,
-    BibleRenderGraphProjectionRequest, ChangeEventId, ObjectKind, ProjectionEnvelope,
-    ProjectionVersion,
+    BibleGraphEdge, BibleGraphEdgeId, BibleGraphNode, BibleGraphNodeId, BibleGraphPartProjection,
+    BibleNodeNameInput, BibleRenderGraphProjectionRequest, ChangeEventId, ObjectKind,
+    ProjectionEnvelope, ProjectionVersion,
 };
 use eidetic_core::timeline::node::NodeId;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -35,6 +35,104 @@ pub(crate) fn load_ai_bible_context_projection(
         .filter(|node| !node.system_owned)
         .map(|node| load_context_node(conn, node, &visible_edge_ids, story_time_ms))
         .collect::<Result<Vec<_>, _>>()?;
+    envelope(conn, target_node_id, story_time_ms, nodes)
+}
+
+/// Most untimed relationships shown for one scene.
+const SCENE_EDGES: usize = 12;
+
+/// The same resolved view of only the entries a scene involves. `named` entries
+/// appear by name alone, for the receipts of prompts that mention them.
+pub(crate) fn load_scene_bible_context(
+    conn: &Connection,
+    target_node_id: NodeId,
+    entries: &[BibleGraphNodeId],
+    named: &[BibleGraphNodeId],
+    story_time_ms: Option<u64>,
+) -> Result<ProjectionEnvelope<AiBibleContextProjection>, HistoryStoreError> {
+    let live = |id: &BibleGraphNodeId| -> Result<Option<BibleGraphNode>, HistoryStoreError> {
+        Ok(bible_graph_store::load_node(conn, id)?.filter(|node| !node.system_owned))
+    };
+    let mut visible_edge_ids = BTreeSet::new();
+    let mut names = named.to_vec();
+    for id in entries {
+        let Some(detail) = bible_graph_store::load_node_detail_projection(conn, id)? else {
+            continue;
+        };
+        for edge in detail.outgoing_edges.iter().chain(&detail.incoming_edges) {
+            let ends = [&edge.from_node_id, &edge.to_node_id];
+            if visible_edge_ids.len() < SCENE_EDGES
+                && live(ends[0])?.is_some()
+                && live(ends[1])?.is_some()
+            {
+                visible_edge_ids.insert(edge.id.clone());
+                names.extend(ends.into_iter().cloned());
+            }
+        }
+    }
+    let mut nodes: Vec<AiBibleContextNode> = Vec::new();
+    for id in entries {
+        if let Some(node) = live(id)? {
+            nodes.push(load_context_node(
+                conn,
+                node,
+                &visible_edge_ids,
+                story_time_ms,
+            )?);
+        }
+    }
+    for id in &names {
+        if nodes.iter().any(|node| node.node_id == *id) {
+            continue;
+        }
+        if let Some(node) = live(id)? {
+            nodes.push(named_node(node));
+        }
+    }
+    envelope(conn, target_node_id, story_time_ms, nodes)
+}
+
+/// Receipts for the names of live entries.
+pub(crate) fn capture_names(
+    conn: &Connection,
+    ids: &[String],
+) -> Result<Vec<BibleNodeNameInput>, HistoryStoreError> {
+    let mut nodes = Vec::new();
+    for id in ids {
+        let id = BibleGraphNodeId::new(id)
+            .map_err(|error| HistoryStoreError::InvalidId(error.to_string()))?;
+        nodes.extend(bible_graph_store::load_node(conn, &id)?.map(named_node));
+    }
+    crate::bible_node_name_lineage::capture(
+        conn,
+        &AiBibleContextProjection {
+            target_node_id: NodeId(uuid::Uuid::nil()),
+            story_time_ms: None,
+            nodes,
+        },
+    )
+}
+
+fn named_node(node: BibleGraphNode) -> AiBibleContextNode {
+    AiBibleContextNode {
+        node_id: node.id,
+        parent_id: node.parent_id,
+        schema_key: node.schema_key,
+        name: node.name,
+        fields: Vec::new(),
+        snapshots: Vec::new(),
+        unresolved_timed_fields: Vec::new(),
+        incoming_edges: Vec::new(),
+        outgoing_edges: Vec::new(),
+    }
+}
+
+fn envelope(
+    conn: &Connection,
+    target_node_id: NodeId,
+    story_time_ms: Option<u64>,
+    nodes: Vec<AiBibleContextNode>,
+) -> Result<ProjectionEnvelope<AiBibleContextProjection>, HistoryStoreError> {
     let projection = AiBibleContextProjection {
         target_node_id,
         story_time_ms,

@@ -361,6 +361,9 @@ pub struct GenerateScriptBlockCommand {
     /// When absent, `block` alone is the whole generated scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_texts: Option<Vec<String>>,
+    /// Absent for outlines and for scenes made before story memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story: Option<super::SceneMemoryInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

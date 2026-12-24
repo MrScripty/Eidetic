@@ -130,7 +130,6 @@ pub(crate) async fn attach_ai_generation_context_to_children(
     .await
     .map_err(|error| BackendError::internal(error.to_string()))??;
     request.script_context = Some(memory.script_inputs.clone());
-    request.surrounding_context = Default::default();
     request.bible_context = Some(
         memory
             .bible_context()

@@ -62,7 +62,6 @@ async fn public_type_only_edit_publishes_exact_canonical_prompt_memory_and_repla
     let preview = crate::ai_service::preview_ai_context(&state, second.0)
         .await
         .unwrap();
-    assert!(preview.user.contains("block_type=dialogue"));
     assert!(preview.user.contains(exact));
     assert_eq!(
         command_service::edit_script_block(&state, edit)

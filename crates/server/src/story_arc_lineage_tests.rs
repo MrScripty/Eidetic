@@ -69,6 +69,7 @@ fn generate(
     inputs: Option<Vec<StoryArcFieldInput>>,
 ) -> CommandEnvelope<GenerateScriptBlockCommand> {
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
@@ -319,6 +320,7 @@ fn forged_field_value_refuses_generation_atomically_and_canonical_history_drift_
     let mut captured = inputs(&conn, &b);
     captured[0].value = "Forged name".into();
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,

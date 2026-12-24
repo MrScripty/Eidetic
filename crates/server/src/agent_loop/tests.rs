@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::state::BackendType;
-use crate::story_memory::tools::StoryTool;
 
 /// A model server that plays a script over real HTTP and keeps what it was sent.
 struct Server {
@@ -462,9 +461,9 @@ async fn a_server_fault_the_model_cannot_fix_ends_the_run_with_its_message() {
     assert!(reason.contains("bad key"));
 }
 
-/// The whole path: a project, a brief, real tools, a saved fact and the trace.
+/// The whole path: a project, a brief, real tools, a plan and the trace.
 #[tokio::test]
-async fn a_scene_task_saves_facts_and_a_complete_trace() {
+async fn planning_a_scene_stores_only_its_trace() {
     use crate::story_memory::tests::{Kind, Story, Writer, draft, node};
 
     let mut story = Story::new(4);
@@ -477,50 +476,42 @@ async fn a_scene_task_saves_facts_and_a_complete_trace() {
             "record_facts",
             r#"{"scene": "S3", "facts": [{"about": "Mara", "kind": "location", "value": "Cellar"}, {"about": "Teo", "kind": "restraint", "value": "tied to a chair"}]}"#,
         ),
+        call("look_up", r#"{"about": ["Teo"], "scene": "S4"}"#),
         done(),
     ]);
-    let state = crate::state::AppState::new().await;
-    *state.project.lock() = Some(eidetic_core::Template::MultiCam.build_project("Loop"));
-    state.project_database.set_active_path(story.path.clone());
-    *state.ai_config.lock() = server.config.clone();
-    let mut events = state.events_tx.subscribe();
-    let (_keep, cancel) = watch::channel(false);
-    let result = service::run_scene_task(
-        &state,
-        service::SceneTask {
-            node: node(3),
-            request: "List the facts this scene sets.".into(),
-            tools: StoryTool::PLANNERS,
-            limits: Limits::default(),
-        },
-        cancel,
-    )
-    .await
-    .unwrap();
+    let result = service::plan_scene(&server.config, &story.path, node(3), None)
+        .await
+        .unwrap();
     assert_eq!(result.outcome.end, End::Finished);
     assert_eq!(result.outcome.trace_problem, None);
-    assert_eq!(result.given, [given]);
-    assert!(matches!(
-        events.try_recv(),
-        Ok(crate::state::ServerEvent::BibleChanged)
-    ));
-    // The writer's fact stands and the invented one reaches the next scene.
-    assert_eq!(story.true_at(4, "mara"), ["Mara Voss is at Old Pier"]);
-    assert_eq!(
-        story.true_at(4, "teo"),
-        ["Teo Lind, restraint: tied to a chair"]
-    );
+    assert!(result.given.iter().any(|stamp| stamp.fact == given));
+    let planned = result.planned.unwrap();
+    assert_eq!(planned.settles, ["Teo Lind, restraint: tied to a chair"]);
+    assert_eq!(planned.leave_out.len(), 1);
+    assert!(planned.leave_out[0].starts_with("Mara Voss is at Cellar - the writer has F"));
+
+    // Later calls of the same run saw it, and nothing was stored.
+    let sent = server.sent();
+    let looked_up = sent[2]["messages"].as_array().unwrap().last().unwrap();
+    let looked_up = looked_up["content"].as_str().unwrap();
+    assert!(looked_up.contains("tied to a chair"), "{looked_up}");
+    let facts: u32 = story
+        .conn
+        .query_row("SELECT count(*) FROM story_facts", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(facts, 1);
+    assert_eq!(story.true_at(4, "teo"), Vec::<String>::new());
 
     let (outcome, model, turns, calls): (String, String, u32, u32) = story
         .conn
         .query_row(
             "SELECT outcome, model, turns, calls FROM agent_loop_runs WHERE id = ?1",
-            [&result.run_id],
+            [&planned.plan.run_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
     assert_eq!((outcome.as_str(), model.as_str()), ("finished", "fake-8b"));
-    assert_eq!((turns, calls), (2, 1));
+    assert_eq!((turns, calls), (3, 2));
     let rows: Vec<(u32, String, Option<String>, String)> = story
         .conn
         .prepare("SELECT first_message, messages_json, tools_json, raw_reply FROM agent_loop_turns ORDER BY turn")
@@ -535,9 +526,9 @@ async fn a_scene_task_saves_facts_and_a_complete_trace() {
         assert_eq!(*first as usize, messages.len());
         messages.extend(serde_json::from_str::<Vec<Value>>(added).unwrap());
     }
-    assert_eq!(json!(messages), server.sent()[1]["messages"]);
+    assert_eq!(json!(messages), sent[2]["messages"]);
     assert!(rows[0].2.is_some() && rows[1].2.is_none());
-    assert!(rows[1].3.contains("Planned it."));
+    assert!(rows[2].3.contains("Planned it."));
     let request = messages[1]["content"].as_str().unwrap();
-    assert!(request.starts_with("S3 Scene 3") && request.ends_with("this scene sets."));
+    assert!(request.starts_with("S3 Scene 3") && request.contains("decide what it settles"));
 }

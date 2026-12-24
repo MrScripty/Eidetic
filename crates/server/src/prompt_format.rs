@@ -1,7 +1,6 @@
 use eidetic_core::ai::backend::{GenerateChildrenRequest, GenerateRequest};
 use eidetic_core::timeline::node::StoryLevel;
 use eidetic_core::timeline::structure::SegmentType;
-use eidetic_core::timeline::timing::TimeRange;
 
 use crate::{ai_affect_context_prompt, ai_bible_context_prompt};
 
@@ -13,9 +12,11 @@ pub(crate) struct ChatPrompt {
 
 /// Build a chat prompt from a `GenerateRequest`.
 ///
-/// Works for any hierarchy level — adapts instructions based on the target
-/// node's level (Beat → screenplay format, higher levels → structural outline).
+/// Scenes and beats become screenplay; anything above them is an outline in prose.
 pub(crate) fn build_chat_prompt(request: &GenerateRequest) -> ChatPrompt {
+    if crate::scene_prompt::writes_prose(request.target_node.level) {
+        return crate::scene_prompt::build(request);
+    }
     ChatPrompt {
         system: build_system_message(request),
         user: build_user_message(request),
@@ -50,84 +51,63 @@ pub(crate) fn append_script_context<'a>(
 }
 
 fn build_system_message(request: &GenerateRequest) -> String {
-    let level = request.target_node.level;
+    format!(
+        "You are an experienced story editor working on {}. \
+         Write a structural outline for this {} node.\n\n\
+         FORMAT RULES:\n\
+         - Write in clear prose, not screenplay format.\n\
+         - Describe what happens narratively — key events, character dynamics, emotional beats.\n\
+         - Focus on story structure and dramatic progression.\n\
+         - Be specific about character actions and motivations.\n",
+        request.format.describe(),
+        request.target_node.level.label()
+    )
+}
 
-    let mut system = if level == StoryLevel::Beat {
-        String::from(
-            "You are an experienced TV screenwriter writing a 30-minute comedy/drama episode. \
-             Write in standard screenplay format.\n\n\
-             FORMAT RULES:\n\
-             - Scene headings: INT. or EXT. followed by LOCATION - TIME OF DAY (in ALL CAPS)\n\
-             - Action lines: present tense, vivid but concise\n\
-             - Character names: ALL CAPS, centered above their dialogue\n\
-             - Parentheticals: in (parentheses) below character name, only when absolutely necessary\n\
-             - Dialogue: natural, character-specific speech patterns\n\
-             - Transitions: CUT TO:, SMASH CUT TO:, etc. (use sparingly)\n",
-        )
-    } else {
-        format!(
-            "You are an experienced TV story editor working on a 30-minute comedy/drama episode. \
-             Write a structural outline for this {} node.\n\n\
-             FORMAT RULES:\n\
-             - Write in clear prose, not screenplay format.\n\
-             - Describe what happens narratively — key events, character dynamics, emotional beats.\n\
-             - Focus on story structure and dramatic progression.\n\
-             - Be specific about character actions and motivations.\n",
-            level.label()
-        )
-    };
-
-    // Page budget (only for Beat level).
-    if level == StoryLevel::Beat {
-        let time_range = TimeRange {
-            start_ms: 0,
-            end_ms: request.time_budget_ms,
-        };
-        system.push_str(&format!(
-            "\nPAGE BUDGET:\nThis beat should be {}{}. \
-             Do not significantly exceed or fall short of this target.\n",
-            time_range.page_budget_instruction(),
-            if request.user_written_anchors.is_empty() {
-                ""
-            } else {
-                " in total, counting the passages the writer has already written"
-            },
-        ));
+/// Tagged arcs on one line.
+pub(crate) fn append_arcs(user: &mut String, arcs: &[eidetic_core::story::arc::StoryArc]) {
+    if arcs.is_empty() {
+        return;
     }
+    let arcs: Vec<String> = arcs
+        .iter()
+        .map(|arc| {
+            let mut text = format!("{} ({:?})", arc.name, arc.arc_type);
+            if !arc.description.is_empty() {
+                text.push_str(&format!(" — {}", arc.description));
+            }
+            text
+        })
+        .collect();
+    user.push_str(&format!("STORY ARCS: {}\n", arcs.join("; ")));
+}
 
-    system
+/// Retrieved reference passages and style notes.
+pub(crate) fn append_style(user: &mut String, request: &GenerateRequest) {
+    if !request.rag_context.is_empty() {
+        user.push_str(
+            "REFERENCE MATERIAL (use to inform tone, world details, and character voices):\n",
+        );
+        for chunk in &request.rag_context {
+            user.push_str(&format!(
+                "--- {} (relevance: {:.0}%) ---\n{}\n\n",
+                chunk.source,
+                chunk.relevance_score * 100.0,
+                chunk.content,
+            ));
+        }
+    }
+    if let Some(notes) = &request.style_notes {
+        user.push_str(&format!("STYLE NOTES: {notes}\n\n"));
+    }
 }
 
 fn build_user_message(request: &GenerateRequest) -> String {
     let level = request.target_node.level;
     let level_name = level.label().to_lowercase();
 
-    let mut user = if level == StoryLevel::Beat {
-        String::from("Write the screenplay for the following beat:\n\n")
-    } else {
-        format!(
-            "Write a structural outline for the following {}:\n\n",
-            level_name
-        )
-    };
-
-    // Arc context.
-    if !request.tagged_arcs.is_empty() {
-        user.push_str("STORY ARCS: ");
-        let arc_strs: Vec<String> = request
-            .tagged_arcs
-            .iter()
-            .map(|a| {
-                let mut s = format!("{} ({:?})", a.name, a.arc_type);
-                if !a.description.is_empty() {
-                    s.push_str(&format!(" — {}", a.description));
-                }
-                s
-            })
-            .collect();
-        user.push_str(&arc_strs.join("; "));
-        user.push('\n');
-    }
+    let mut user = format!("Write a structural outline for the following {level_name}:\n\n");
+    append_arcs(&mut user, &request.tagged_arcs);
 
     // Node info.
     user.push_str(&format!(
@@ -135,9 +115,6 @@ fn build_user_message(request: &GenerateRequest) -> String {
         level.label().to_uppercase(),
         request.target_node.name,
     ));
-    if let Some(ref bt) = request.target_node.beat_type {
-        user.push_str(&format!("BEAT TYPE: {:?}\n", bt));
-    }
 
     // Notes — the primary content.
     user.push_str(&format!("{} NOTES:\n", level.label().to_uppercase()));
@@ -148,15 +125,14 @@ fn build_user_message(request: &GenerateRequest) -> String {
     if !request.ancestor_chain.is_empty() {
         user.push_str("CONTEXT HIERARCHY:\n");
         for ancestor in &request.ancestor_chain {
+            let notes = match ancestor.content.notes.as_str() {
+                "" => String::new(),
+                notes => format!(": {notes}"),
+            };
             user.push_str(&format!(
-                "- {} ({}): {}\n",
+                "- {} ({}){notes}\n",
                 ancestor.name,
-                ancestor.level.label(),
-                if ancestor.content.notes.is_empty() {
-                    "[no notes]"
-                } else {
-                    &ancestor.content.notes
-                },
+                ancestor.level.label()
             ));
         }
         user.push('\n');
@@ -165,41 +141,22 @@ fn build_user_message(request: &GenerateRequest) -> String {
     // Sibling context (same level, same parent).
     if !request.siblings.is_empty() {
         user.push_str(&format!(
-            "SIBLING {}S (other {}s at this level — you are writing one of these):\n",
+            "SIBLING {}S (other {}s at this level):\n",
             level.label().to_uppercase(),
             level_name,
         ));
         for sibling in &request.siblings {
-            let marker = if sibling.id == request.target_node.id {
-                " ← YOU ARE HERE"
-            } else {
-                ""
-            };
             let text = sibling.best_text();
             let preview = match text.char_indices().nth(200) {
                 Some((end, _)) => format!("{}...", &text[..end]),
                 None => text.to_string(),
             };
-            user.push_str(&format!("- {}: {}{}\n", sibling.name, preview, marker));
+            user.push_str(&format!("- {}: {}\n", sibling.name, preview));
         }
         user.push_str(&format!(
-            "\nWrite ONLY the {} marked above. Stay focused.\n\n",
+            "\nWrite ONLY the {} named above, not its siblings.\n\n",
             level_name
         ));
-    }
-
-    // Cross-node continuity recaps.
-    if !request.surrounding_context.preceding_recaps.is_empty() {
-        user.push_str(
-            "CONTINUITY CONTEXT — Recaps from preceding nodes across all storylines.\n\
-             THESE ARE ESTABLISHED FACTS. Your output must not contradict them:\n\n",
-        );
-        for entry in &request.surrounding_context.preceding_recaps {
-            user.push_str(&format!(
-                "--- {} / {} ---\n{}\n\n",
-                entry.arc_name, entry.node_name, entry.recap,
-            ));
-        }
     }
 
     if let Some(bible_context) = &request.bible_context {
@@ -207,27 +164,6 @@ fn build_user_message(request: &GenerateRequest) -> String {
     }
     if let Some(affect_context) = &request.affect_context {
         ai_affect_context_prompt::append_affect_context(&mut user, affect_context);
-    }
-
-    // Surrounding scripts for continuity.
-    if !request.surrounding_context.preceding_scripts.is_empty() {
-        user.push_str("PRECEDING CONTENT (for continuity):\n");
-        for script in &request.surrounding_context.preceding_scripts {
-            user.push_str(script);
-            user.push_str("\n---\n");
-        }
-        user.push('\n');
-    }
-
-    if !request.surrounding_context.following_scripts.is_empty() {
-        user.push_str(
-            "FOLLOWING CONTENT (for continuity — your output should lead naturally into this):\n",
-        );
-        for script in &request.surrounding_context.following_scripts {
-            user.push_str(script);
-            user.push_str("\n---\n");
-        }
-        user.push('\n');
     }
 
     // The writer's passages in this scene appear once, as anchors. Repeating
@@ -245,33 +181,10 @@ fn build_user_message(request: &GenerateRequest) -> String {
         crate::script_gap_output::append_scene_with_gaps(&mut user, anchors);
     }
 
-    // RAG reference material.
-    if !request.rag_context.is_empty() {
-        user.push_str(
-            "REFERENCE MATERIAL (use to inform tone, world details, and character voices):\n",
-        );
-        for chunk in &request.rag_context {
-            user.push_str(&format!(
-                "--- {} (relevance: {:.0}%) ---\n{}\n\n",
-                chunk.source,
-                chunk.relevance_score * 100.0,
-                chunk.content,
-            ));
-        }
-    }
-
-    // Style notes.
-    if let Some(notes) = &request.style_notes {
-        user.push_str(&format!("STYLE NOTES: {notes}\n\n"));
-    }
+    append_style(&mut user, request);
 
     if !anchors.is_empty() {
         crate::script_gap_output::append_answer_format(&mut user, anchors);
-    } else if level == StoryLevel::Beat {
-        user.push_str(
-            "Write ONLY the screenplay text for this beat. \
-             Do not include metadata, comments, or explanations.",
-        );
     } else {
         user.push_str(&format!(
             "Write ONLY the structural outline for this {}. \
@@ -283,49 +196,6 @@ fn build_user_message(request: &GenerateRequest) -> String {
     user
 }
 
-/// Build a chat prompt to generate a compact scene recap from a script.
-pub(crate) fn build_recap_prompt(script: &str, preceding_recap: Option<&str>) -> ChatPrompt {
-    let system = String::from(
-        "You are a script continuity analyst. Given a screenplay scene, produce a \
-         compact structured recap that captures the scene's end state. This recap \
-         will be used as context for writing subsequent scenes to maintain continuity.\n\n\
-         FORMAT (use this exact structure):\n\
-         SCENE END STATE:\n\
-         - Location: [INT/EXT. LOCATION - TIME]\n\
-         - Characters present: [list]\n\
-         - [Brief physical/emotional state of each character]\n\n\
-         KEY ESTABLISHED FACTS:\n\
-         - [Relationships, names, details that must remain consistent]\n\n\
-         WHAT JUST HAPPENED:\n\
-         - [3-5 bullet points summarizing key events in order]\n\n\
-         RULES:\n\
-         - Keep the total recap under 200 tokens.\n\
-         - Focus on FACTS that downstream scenes must respect.\n\
-         - Include character locations and physical states at scene end.\n\
-         - Carry forward any still-relevant facts from the preceding recap.\n\
-         - Do NOT include analysis or suggestions — only factual statements.\n\
-         - Return ONLY the recap text, no commentary.",
-    );
-
-    let mut user = String::from("Generate a scene recap for this screenplay beat:\n\n");
-    user.push_str("SCRIPT:\n");
-    user.push_str(script);
-    user.push('\n');
-
-    if let Some(prev) = preceding_recap {
-        user.push_str("\nPRECEDING SCENE RECAP (carry forward still-relevant facts):\n");
-        user.push_str(prev);
-        user.push('\n');
-    }
-
-    user.push_str(
-        "\nProduce the scene recap now. Use the exact format specified. \
-         Be concise — aim for 100-150 tokens.",
-    );
-
-    ChatPrompt { system, user }
-}
-
 /// Build a chat prompt for decomposing a parent node into children.
 ///
 /// Works for any level: Act → Sequences, Sequence → Scenes, Scene → Beats.
@@ -335,8 +205,9 @@ pub(crate) fn build_decompose_prompt(request: &GenerateChildrenRequest) -> ChatP
     let child_label = child_level.label().to_lowercase();
 
     let mut system = format!(
-        "You are a story structure analyst for a 30-minute TV episode. \
+        "You are a story structure analyst working on {}. \
          Given a {} description, break it down into individual {}s.\n\n",
+        request.format.describe(),
         parent_level.label().to_lowercase(),
         child_label,
     );
@@ -357,9 +228,9 @@ pub(crate) fn build_decompose_prompt(request: &GenerateChildrenRequest) -> ChatP
     // Premise → Acts: provide the episode's act structure.
     if parent_level == StoryLevel::Premise {
         if let Some(ref structure) = request.episode_structure {
-            system.push_str("EPISODE STRUCTURE:\n");
+            system.push_str("STRUCTURE:\n");
             system.push_str(
-                "This is a TV episode. You MUST generate one act for each structural \
+                "You MUST generate one act for each structural \
                              segment below. Each act's name should match the segment label. \
                              Use the durations as weight guidance.\n\n",
             );
@@ -381,17 +252,6 @@ pub(crate) fn build_decompose_prompt(request: &GenerateChildrenRequest) -> ChatP
                 ));
             }
             system.push('\n');
-        } else {
-            system.push_str(
-                "EPISODE STRUCTURE:\n\
-                 This is a standard 30-minute TV comedy (~22 min content). You MUST generate \
-                 at least these acts:\n\
-                 - Cold Open (~2 min) — hook the audience\n\
-                 - Act One (~7 min) — establish the premise and central conflict\n\
-                 - Act Two (~7 min) — complications and escalation\n\
-                 - Act Three (~5 min) — climax and resolution\n\
-                 - Tag (~30 sec) — final joke or button\n\n",
-            );
         }
     }
 
@@ -458,22 +318,9 @@ pub(crate) fn build_decompose_prompt(request: &GenerateChildrenRequest) -> ChatP
         duration_sec % 60,
     ));
 
-    // Saved authored evidence takes precedence over unversioned recap continuity.
     if let Some(blocks) = &request.script_context {
         append_script_context(&mut user, blocks);
     }
-    // Continuity.
-    if !request.surrounding_context.preceding_recaps.is_empty() {
-        user.push_str("CONTINUITY CONTEXT:\n");
-        for entry in &request.surrounding_context.preceding_recaps {
-            user.push_str(&format!(
-                "- {} / {}: {}\n",
-                entry.arc_name, entry.node_name, entry.recap,
-            ));
-        }
-        user.push('\n');
-    }
-
     if let Some(bible_context) = &request.bible_context {
         ai_bible_context_prompt::append_bible_context(&mut user, bible_context);
     }

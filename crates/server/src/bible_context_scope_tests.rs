@@ -57,6 +57,7 @@ fn generation(
 ) -> CommandEnvelope<GenerateScriptBlockCommand> {
     let inputs = inputs(conn, block);
     CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,

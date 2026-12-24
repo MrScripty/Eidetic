@@ -38,6 +38,7 @@ fn linked_fixture() -> (
     script_document_command::apply_generated_script_block(
         &mut conn,
         &CommandEnvelope::new(GenerateScriptBlockCommand {
+            story: None,
             gap_texts: None,
             arc_description_applicability: None,
             timeline_title_inputs: None,
@@ -67,6 +68,7 @@ fn linked_fixture() -> (
     script_document_command::apply_generated_script_block(
         &mut conn,
         &CommandEnvelope::new(GenerateScriptBlockCommand {
+            story: None,
             gap_texts: None,
             arc_description_applicability: None,
             timeline_title_inputs: None,
@@ -350,6 +352,7 @@ fn captured_append_membership_remains_valid_after_source_retimes_during_generati
     script_document_command::apply_generated_script_block(
         &mut conn,
         &CommandEnvelope::new(GenerateScriptBlockCommand {
+            story: None,
             gap_texts: None,
             arc_description_applicability: None,
             timeline_title_inputs: None,

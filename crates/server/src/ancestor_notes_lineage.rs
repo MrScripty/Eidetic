@@ -82,7 +82,15 @@ pub(crate) fn validate_admission(
         .as_deref()
         .ok_or_else(invalid)?;
     let target = NodeId(uuid::Uuid::parse_str(target).map_err(|_| invalid())?);
-    if capture_nonempty(conn, &ancestors(conn, target)?)? != *inputs {
+    // An ancestor left out for size has neither its title nor its Notes among
+    // the inputs. Any other must be there, unchanged and still an ancestor.
+    let titles = command.timeline_title_inputs.as_deref();
+    let left_out = |input: &TimelineNotesInput| {
+        titles.is_some_and(|titles| !titles.iter().any(|title| title.node_id == input.node_id))
+    };
+    let mut current = capture_nonempty(conn, &ancestors(conn, target)?)?;
+    current.retain(|input| inputs.contains(input) || !left_out(input));
+    if current != *inputs {
         return Err(invalid());
     }
     Ok(())

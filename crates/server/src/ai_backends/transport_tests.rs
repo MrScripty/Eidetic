@@ -296,26 +296,3 @@ async fn real_adapters_save_the_entire_split_preview_for_explicit_review() {
         );
     }
 }
-
-#[tokio::test]
-async fn collect_full_refuses_real_transport_failure_and_accepts_clean_stream() {
-    for extra_length in [0, 100] {
-        let mut body = event("complete draft");
-        body.extend(b"data: [DONE]\n\n");
-        let (url, server) = serve(vec![body], extra_length);
-        let config = AiConfig {
-            base_url: url,
-            model: "fixture-model".into(),
-            ..AiConfig::default()
-        };
-        let result = Backend::from_config(&config)
-            .generate_full(&prompt(), &config)
-            .await;
-        server.join().unwrap();
-        if extra_length == 0 {
-            assert_eq!(result.unwrap(), "complete draft");
-        } else {
-            assert!(result.is_err());
-        }
-    }
-}

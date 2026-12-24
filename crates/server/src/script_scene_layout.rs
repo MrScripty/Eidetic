@@ -72,6 +72,7 @@ impl AssembledScene<'_> {
         &self.blocks[self.primary].block
     }
 
+    #[cfg(test)]
     pub(crate) fn text(&self) -> String {
         self.blocks
             .iter()

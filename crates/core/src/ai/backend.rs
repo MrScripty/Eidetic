@@ -107,8 +107,9 @@ pub struct GenerateRequest {
     /// Sibling nodes at the same level (for structural context).
     #[serde(default)]
     pub siblings: Vec<StoryNode>,
-    /// Scripts/content from adjacent nodes.
-    pub surrounding_context: SurroundingContext,
+    /// The script's own form and length, for the prompt.
+    #[serde(default)]
+    pub format: StoryFormat,
     /// Target screen time for this node (milliseconds).
     pub time_budget_ms: u64,
     /// Passages of the target scene the user owns, in script order. Core leaves
@@ -142,6 +143,85 @@ pub struct GenerateRequest {
     pub script_context_scope: Option<crate::contracts::ScriptContextScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation_target: Option<crate::contracts::ScriptGenerationTarget>,
+    /// What story memory says about the scene. Only for a scene or a beat, and
+    /// filled by the backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_brief: Option<StoryBrief>,
+}
+
+/// What the project says the finished script should be.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryFormat {
+    /// The writer's name for the structure, such as "Standard 30-Min Comedy".
+    pub structure: String,
+    pub duration_ms: u64,
+}
+
+impl StoryFormat {
+    pub fn of(timeline: &crate::timeline::Timeline) -> Self {
+        Self {
+            structure: timeline.structure.template_name.trim().to_owned(),
+            duration_ms: timeline.total_duration_ms,
+        }
+    }
+
+    /// `a script of about 22 minutes in the "Standard 30-Min Comedy" structure`
+    pub fn describe(&self) -> String {
+        let seconds = self.duration_ms.div_ceil(1000);
+        let unit = |count: u64, name: &str| {
+            (count > 0).then(|| format!("{count} {name}{}", if count == 1 { "" } else { "s" }))
+        };
+        let parts: Vec<String> = if seconds < 60 {
+            unit(seconds, "second").into_iter().collect()
+        } else {
+            let minutes = (seconds + 30) / 60;
+            [unit(minutes / 60, "hour"), unit(minutes % 60, "minute")]
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        let mut text = String::from("a script");
+        if !parts.is_empty() {
+            text.push_str(&format!(" of about {}", parts.join(" ")));
+        }
+        if !self.structure.is_empty() {
+            text.push_str(&format!(" in the \"{}\" structure", self.structure));
+        }
+        text
+    }
+}
+
+/// What a scene must respect, as code read it from story memory. Whatever a
+/// size budget takes out is taken out here, so this is always what was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryBrief {
+    /// The scene, or the scene the beat is in.
+    pub scene: NodeId,
+    pub opening: String,
+    pub sections: Vec<StoryBriefSection>,
+    /// Titles of other scenes the text names.
+    pub scene_titles: Vec<(NodeId, String)>,
+    pub reliance: crate::contracts::StoryReliance,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryBriefSection {
+    pub heading: String,
+    pub lines: Vec<StoryBriefLine>,
+    /// Lines left out, for the reader to know there are more.
+    pub omitted: usize,
+    /// Sections with the lowest number lose lines first.
+    pub keep: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoryBriefLine {
+    pub text: String,
+    pub fact: Option<u32>,
+    /// The fact is shown as true when the scene begins.
+    pub given: bool,
+    /// The writer's own, so it is never left out.
+    pub fixed: bool,
 }
 
 /// Adjacent node content for context.
@@ -149,22 +229,6 @@ pub struct GenerateRequest {
 pub struct SurroundingContext {
     pub preceding_scripts: Vec<String>,
     pub following_scripts: Vec<String>,
-    /// Recaps from nodes that temporally precede the target node's start time.
-    #[serde(default)]
-    pub preceding_recaps: Vec<RecapEntry>,
-}
-
-/// A scene recap from a preceding node, including source identification.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecapEntry {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_id: Option<NodeId>,
-    pub arc_name: String,
-    pub node_name: String,
-    /// End time of the source node (ms), for ordering.
-    pub end_time_ms: u64,
-    /// The recap text.
-    pub recap: String,
 }
 
 /// A chunk of reference material retrieved via RAG.
@@ -270,10 +334,11 @@ pub struct GenerateChildrenRequest {
     pub target_child_level: StoryLevel,
     /// Arcs tagged on this node.
     pub tagged_arcs: Vec<StoryArc>,
-    /// Content from adjacent nodes.
-    pub surrounding_context: SurroundingContext,
-    /// Episode structure (act segments, commercial breaks). Included for
-    /// Premise → Act decomposition so the AI knows the expected act layout.
+    /// The script's own form and length, for the prompt.
+    #[serde(default)]
+    pub format: StoryFormat,
+    /// Act segments and breaks. Included for Premise → Act decomposition so the
+    /// AI knows the expected act layout.
     #[serde(default)]
     pub episode_structure: Option<EpisodeStructure>,
     /// Backend-owned bible graph facts relevant to this decomposition, when available.

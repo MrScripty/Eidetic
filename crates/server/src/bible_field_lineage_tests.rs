@@ -62,6 +62,7 @@ fn generate(
     inputs: Vec<BibleFieldInput>,
 ) -> CommandEnvelope<GenerateScriptBlockCommand> {
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
@@ -273,6 +274,7 @@ fn forged_consumed_field_value_rolls_back_output_history_and_dependencies() {
     let mut inputs = capture_for(&conn, &b);
     inputs[0].value = FieldValue::Text("Forged canon".into());
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,

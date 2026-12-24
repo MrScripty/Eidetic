@@ -308,14 +308,55 @@ pub(crate) fn update_node_content_status(
     })
 }
 
-pub(crate) fn update_node_scene_recap(
+/// The status a node's saved text supports, or `None` when the node is gone.
+/// Restores a node whose generation did not finish.
+pub(crate) fn restore_node_content_status(
     conn: &Connection,
     node_id: NodeId,
-    scene_recap: String,
-) -> Result<(), HistoryStoreError> {
-    update_node_content(conn, node_id, |content| {
-        content.scene_recap = Some(scene_recap);
-    })
+) -> Result<Option<ContentStatus>, HistoryStoreError> {
+    let Some(node) = load_node_ancestor_stack(conn, node_id)?
+        .into_iter()
+        .find(|node| node.id == node_id)
+    else {
+        return Ok(None);
+    };
+    let saved: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM script_segments s JOIN script_blocks b ON b.segment_id = s.id
+         WHERE s.source_node_id = ?1 AND s.document_id = 'script.document.main'
+           AND s.deleted_event_id IS NULL AND b.deleted_event_id IS NULL)",
+        [node_id.0.to_string()],
+        |row| row.get(0),
+    )?;
+    let status = if saved {
+        ContentStatus::HasContent
+    } else if node.content.notes.is_empty() {
+        ContentStatus::Empty
+    } else {
+        ContentStatus::NotesOnly
+    };
+    update_node_content_status(conn, node_id, status)?;
+    Ok(Some(status))
+}
+
+/// Restore every node that was still being generated when the project closed.
+pub(crate) fn restore_interrupted_nodes(
+    conn: &mut Connection,
+) -> Result<Vec<(NodeId, ContentStatus)>, HistoryStoreError> {
+    crate::script_store::create_schema(conn)?;
+    let tx = conn.transaction()?;
+    let interrupted: Vec<NodeId> = load_nodes(&tx)?
+        .into_iter()
+        .filter(|node| node.content.status == ContentStatus::Generating)
+        .map(|node| node.id)
+        .collect();
+    let mut restored = Vec::with_capacity(interrupted.len());
+    for node_id in interrupted {
+        if let Some(status) = restore_node_content_status(&tx, node_id)? {
+            restored.push((node_id, status));
+        }
+    }
+    tx.commit()?;
+    Ok(restored)
 }
 
 fn update_node_content(
@@ -438,29 +479,6 @@ mod tests {
 
         let nodes = load_nodes(&conn).expect("load nodes");
         assert_eq!(nodes[0].content.status, ContentStatus::Generating);
-    }
-
-    #[test]
-    fn updates_node_scene_recap() {
-        let conn = Connection::open_in_memory().expect("open sqlite");
-        let node = StoryNode::new(
-            "Scene",
-            StoryLevel::Scene,
-            TimeRange::new(0, 1_000).expect("range"),
-        );
-        let node_id = node.id;
-        let tx = conn.unchecked_transaction().expect("transaction");
-        upsert_nodes_in_transaction(&tx, &[node]).expect("seed node");
-        tx.commit().expect("commit");
-
-        update_node_scene_recap(&conn, node_id, "Ada leaves in rain.".to_string())
-            .expect("update recap");
-
-        let nodes = load_nodes(&conn).expect("load nodes");
-        assert_eq!(
-            nodes[0].content.scene_recap.as_deref(),
-            Some("Ada leaves in rain.")
-        );
     }
 
     #[test]
