@@ -399,7 +399,7 @@ async fn finish_generation_stream(
             .await));
         }
     };
-    if full_text.is_empty() {
+    if full_text.trim().is_empty() {
         let problem =
             GenerationProblem::new(GenerationProblemKind::NoAnswer, "AI produced no output");
         return Ok(Err(handle_generation_failure(
@@ -412,7 +412,7 @@ async fn finish_generation_stream(
         .await));
     }
     let gap_texts = if inputs.anchors().is_empty() {
-        vec![full_text]
+        vec![crate::script_scene_layout::without_outer_blank_lines(&full_text).to_owned()]
     } else {
         match script_gap_output::parse_gaps(&full_text, inputs.anchors()) {
             Ok(gap_texts) => gap_texts,

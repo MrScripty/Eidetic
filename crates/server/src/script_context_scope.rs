@@ -287,10 +287,10 @@ pub(crate) fn cause(
         .collect::<Result<Vec<_>, _>>()?;
     let mut explanation = Vec::new();
     if !entered.is_empty() {
-        explanation.push(format!("Entered: {}.", entered.join(", ")));
+        explanation.push(format!("Now nearby: {}.", entered.join(", ")));
     }
     if !left.is_empty() {
-        explanation.push(format!("Left: {}.", left.join(", ")));
+        explanation.push(format!("No longer nearby: {}.", left.join(", ")));
     }
     if explanation.is_empty() {
         explanation.push("Scene order changed around this scene.".into());

@@ -1,15 +1,17 @@
 import type { ScriptImpactCause } from '$lib/scriptTypes.js';
 
+/** Whether scenes came near this one or left. The excerpt then names them. */
+export function nearbyScenesChanged({ dependency_id: id }: ScriptImpactCause): boolean {
+  return id.endsWith('.context');
+}
+
 /** What changed since a scene was written, as the writer would say it. `scene` names the input's. */
 export function whatChanged(cause: ScriptImpactCause, scene?: string): string {
   const { input, reason, dependency_id: id } = cause;
   const removed = reason === 'deleted';
   const happened = removed ? 'was removed' : 'changed';
-  if (reason === 'context_changed') {
-    return id.endsWith('.bible_context')
-      ? 'Other bible entries now belong with this scene.'
-      : 'The scenes around this one changed.';
-  }
+  if (id.endsWith('.bible_context')) return 'Other bible entries now belong with this scene.';
+  if (nearbyScenesChanged(cause)) return 'The scenes around this one changed.';
   switch (input.kind) {
     case 'timeline_node':
       if (id.endsWith('.arc_membership')) return 'The arcs this scene belongs to changed.';

@@ -117,7 +117,7 @@ def propagate(run):
     undo_draft(application, window, database, a_id, a)
 
     ui.select_clip(application, window, run.fixture['b']['name'])
-    ui.review_cause(application, window, 'Bible fact profile.tagline changed.')
+    ui.review_cause(application, window, 'The tagline of a bible entry changed.')
     checkpoint('downstream review with Bible timeline and screenplay visible')
     capture('eidetic-bible-fact-review.png')
     ui.open_proposals(application, window)

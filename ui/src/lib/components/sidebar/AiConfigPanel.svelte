@@ -188,20 +188,21 @@
     </p>
   </fieldset>
 
-  {#if loadError}
-    <p role="alert">The settings in use could not be read, so they cannot be changed yet.</p>
-    <button class="save-btn" type="button" onclick={() => void load()}>Read them again</button>
-  {:else}
-    <button class="save-btn" type="button" onclick={handleSave} disabled={saving || !loaded}>
-      {saving ? 'Saving' : 'Save & Connect'}
-    </button>
-  {/if}
-
-  {#if statusMessage}
-    <div class="save-message" role="status" class:success={aiStatusState.status?.connected}>
-      {statusMessage}
-    </div>
-  {/if}
+  <div class="save">
+    {#if statusMessage}
+      <p class="save-message" role="status" class:success={aiStatusState.status?.connected}>
+        {statusMessage}
+      </p>
+    {/if}
+    {#if loadError}
+      <p role="alert">The settings in use could not be read, so they cannot be changed yet.</p>
+      <button class="save-btn" type="button" onclick={() => void load()}>Read them again</button>
+    {:else}
+      <button class="save-btn" type="button" onclick={handleSave} disabled={saving || !loaded}>
+        {saving ? 'Saving' : 'Save & Connect'}
+      </button>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -306,6 +307,18 @@
   .field input[type='range'] {
     width: 100%;
     accent-color: var(--color-accent);
+  }
+
+  /* Always in view, so that pressing the button is seen to have worked. */
+  .save {
+    position: sticky;
+    bottom: -12px;
+    display: grid;
+    gap: 6px;
+    margin: 0 -12px -12px;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--color-border-subtle);
+    background: var(--color-bg-secondary);
   }
 
   .save-btn {

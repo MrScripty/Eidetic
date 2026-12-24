@@ -79,7 +79,7 @@ async fn targeted_provider_receives_current_arc_values_and_partial_failure_never
         })
         .await
         .unwrap();
-    assert_eq!(output, PREVIEW);
+    assert_eq!(output, PREVIEW.trim_end());
     let error = crate::script_impact_prompt::preview_with_provider(&binding, |_| async {
         Ok(Box::pin(futures::stream::iter(vec![
             Ok("Partial synthetic text".into()),

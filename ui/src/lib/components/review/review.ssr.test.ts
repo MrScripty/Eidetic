@@ -80,6 +80,22 @@ it('shows what a scene was written from beside what holds now', () => {
   expect(render(SceneFitNotice, { props }).body).toMatch(/disabled[^>]*>Write it again/);
 });
 
+it('names the scenes that came near a scene or left', () => {
+  const scene = changedSegment() as ChangedScene;
+  scene.impact.causes = [
+    {
+      dependency_id: 'generation.B.context',
+      input: { kind: 'timeline_node', node_id: 'node.B' },
+      consumed_revision_event_id: 'old',
+      current_revision_event_id: 'new',
+      reason: 'context_changed',
+      input_excerpt: 'Now nearby: E. No longer nearby: A.',
+    },
+  ];
+  const text = words(render(SceneFitNotice, { props: { scene } }).body);
+  expect(text).toContain('The scenes around this one changed. Now nearby: E. No longer nearby: A.');
+});
+
 it('offers only valid values where only some are, and links the label to the field', () => {
   const props = { statement: statement(), busy: false, onsave: async () => null, oncancel() {} };
   const { body } = render(StatementEditor, { props });

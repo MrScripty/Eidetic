@@ -173,7 +173,7 @@ fn entering_unconsumed_scene_displaces_neighbor_and_requires_explicit_target_acc
     assert_eq!(impact.causes[0].reason, ScriptImpactReason::ContextChanged);
     assert_eq!(
         impact.causes[0].input_excerpt.as_deref(),
-        Some("Entered: E. Left: A.")
+        Some("Now nearby: E. No longer nearby: A.")
     );
     assert_eq!(
         a_before,
@@ -226,7 +226,7 @@ fn relocating_target_reports_entering_and_leaving_material_without_replacing_man
     assert_eq!(impact.causes.len(), 1);
     assert_eq!(
         impact.causes[0].input_excerpt.as_deref(),
-        Some("Entered: E. Left: A, F.")
+        Some("Now nearby: E. No longer nearby: A, F.")
     );
     let request = request(&conn, b);
     let binding = script_impact_review::capture(&conn, &request.payload).unwrap();

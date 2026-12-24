@@ -10,9 +10,9 @@ import threading
 import native_driver as ui
 
 
-GENERATED = 'Synthetic generation: B waits at the station.\n\n'
+GENERATED = 'Synthetic generation: B waits at the station.'
 MANUAL = 'Manual B: retain this station beat.'
-PROPOSED = 'Synthetic preview: B follows the newly preceding E.\n\n'
+PROPOSED = 'Synthetic preview: B follows the newly preceding E.'
 FACT = "Mara's umbrella is blue."
 
 
@@ -30,7 +30,8 @@ class SceneOrderProvider(ui.FixtureProvider):
                                            and 'context_changed' in user)))
 
     def response_text(self, kind):
-        return PROPOSED if kind == 'preview' else GENERATED
+        # Models often end with blank lines. They must not reach the screenplay.
+        return (PROPOSED if kind == 'preview' else GENERATED) + '\n\n'
 
 
 def scene_order(database):
@@ -54,7 +55,7 @@ def review_reorder(run):
 
     checkpoint('replace generated B with exact human text on the page')
     run.open_project()
-    ui.rewrite_line(application, window, GENERATED.strip(), MANUAL)
+    ui.rewrite_line(application, window, GENERATED, MANUAL)
     b = ui.wait_saved('saved exact human B', database, b_id, [('action', MANUAL)])[0]
     if b.id != original[b_id][0].id or b.revision == original[b_id][0].revision:
         raise RuntimeError('Editing generated text must revise the same saved block')
@@ -62,9 +63,9 @@ def review_reorder(run):
     ui.connect_provider(application, window)
     ui.bible_field(application, window, 'Mara', FACT)
     ui.select_clip(application, window, 'SCENE B')
-    ui.review_cause(application, window, 'Screenplay context changed.')
+    ui.review_cause(application, window, 'The scenes around this one changed.')
     # The same notice names the exact entering/displaced scenes.
-    ui.review_cause(application, window, 'Entered: SCENE E. Left: SCENE A.')
+    ui.review_cause(application, window, 'Now nearby: SCENE E. No longer nearby: SCENE A.')
     checkpoint('native downstream review; human B and actual order preserved')
     capture('eidetic-scene-order-review.png')
 
@@ -89,7 +90,7 @@ def review_reorder(run):
     if scene_order(database) != expected_order:
         raise RuntimeError('Acceptance changed the saved scene order')
     ui.wait_for('old review cleared after UI refresh', lambda: ui.review_cleared(application))
-    ui.readable_lines(application, window, [PROPOSED.strip()])
+    ui.readable_lines(application, window, [PROPOSED])
     evidence['acceptance'] = {'revision_event_id': accepted.revision, 'only_B_changed': True,
                               'old_review_cleared_in_ui': True, 'canonical_target_revealed_by_normal_scroll': True}
     checkpoint('explicit native acceptance commits only B and reveals canonical target')

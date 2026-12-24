@@ -227,7 +227,7 @@ async fn manual_context_read_and_synthetic_preview_preserve_screenplay_until_exp
     );
     accept(&mut conn, &req).unwrap();
     assert_eq!(text(&conn, &a), exact);
-    assert_eq!(text(&conn, &b), replacement);
+    assert_eq!(text(&conn, &b), replacement.trim_end());
     let accepted = load(&conn, node(&b)).unwrap().unwrap();
     assert!(
         accepted
@@ -235,7 +235,7 @@ async fn manual_context_read_and_synthetic_preview_preserve_screenplay_until_exp
             .script_context
             .unwrap()
             .iter()
-            .any(|input| input.block_id == b.block_id && input.text == replacement)
+            .any(|input| input.block_id == b.block_id && input.text == replacement.trim_end())
     );
     assert!(
         !script_store::load_document_projection(&conn, &b.document_id)

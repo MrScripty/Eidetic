@@ -100,7 +100,7 @@ where
             "AI produced no preview output".into(),
         ));
     }
-    Ok(text)
+    Ok(crate::script_scene_layout::without_outer_blank_lines(&text).to_owned())
 }
 
 #[cfg(test)]

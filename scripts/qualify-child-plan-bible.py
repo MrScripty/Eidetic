@@ -185,7 +185,7 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
         ui.bible_field(application, window, 'Mara', bible.BLUE), GOLD)
     if saved_script_and_placement(database) != baseline:
         raise RuntimeError('Bible-only edit changed screenplay, placement or their revisions')
-    ui.review_cause(application, window, 'Bible fact profile.tagline changed.')
+    ui.review_cause(application, window, 'The tagline of a bible entry changed.')
     # Already-open disclosure is historical: reveal its original value without toggling.
     ui.wait_for('original Blue fact remains in pending review', lambda: ui.reveal(application,
         lambda n: n.name == 'Recorded Bible evidence'

@@ -184,7 +184,7 @@ impl<'a> SceneLayout<'a> {
             let text = if self.anchors.is_empty() {
                 text.clone()
             } else {
-                trim_gap(text).to_owned()
+                without_outer_blank_lines(text).to_owned()
             };
             let mut text = (!text.trim().is_empty()).then_some(text);
             if regions.is_empty()
@@ -449,7 +449,7 @@ fn ai_block(
 
 /// Surrounding blank lines belong to the layout, not to the AI. The first
 /// line's indentation is kept.
-fn trim_gap(text: &str) -> &str {
+pub(crate) fn without_outer_blank_lines(text: &str) -> &str {
     trim_leading_blank_lines(text).trim_end()
 }
 

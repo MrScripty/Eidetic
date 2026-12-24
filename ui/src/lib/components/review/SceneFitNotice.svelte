@@ -1,7 +1,7 @@
 <script lang="ts">
   import './review.css';
   import type { ScriptImpactCause } from '$lib/scriptTypes.js';
-  import { whatChanged } from '../editor/scriptImpactNotice.js';
+  import { nearbyScenesChanged, whatChanged } from '../editor/scriptImpactNotice.js';
   import { isWriting } from '$lib/stores/editor.svelte.js';
   import { generateScene } from '$lib/stores/generation.js';
   import { keepScene, sceneOfInput, type ChangedScene } from '$lib/stores/toCheck.svelte.js';
@@ -26,6 +26,7 @@
       .map((cause) => ({
         text: whatChanged(cause, sceneOfInput(cause)),
         was: before(cause),
+        nearby: nearbyScenesChanged(cause) ? cause.input_excerpt : null,
       }))
       .filter((cause, _, all) => {
         const same = all.filter(({ text }) => text === cause.text);
@@ -59,10 +60,11 @@
       {/if}
     </li>
   {/each}
-  {#each causes as { text, was } (text)}
+  {#each causes as { text, was, nearby } (text)}
     <li>
       {text}
       {#if was}<span class="note">It was: <q>{was}</q></span>{/if}
+      {#if nearby}<span class="note">{nearby}</span>{/if}
     </li>
   {/each}
 </ul>

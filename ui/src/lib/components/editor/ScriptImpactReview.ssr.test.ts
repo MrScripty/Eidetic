@@ -200,10 +200,10 @@ it('explains scenes entering and leaving the consumed screenplay window', () => 
   const moved = structuredClone(segment);
   moved.impact!.causes[0]!.input = { kind: 'timeline_node', node_id: 'node.B' };
   moved.impact!.causes[0]!.reason = 'context_changed';
-  moved.impact!.causes[0]!.input_excerpt = 'Entered: E. Left: A.';
+  moved.impact!.causes[0]!.input_excerpt = 'Now nearby: E. No longer nearby: A.';
   const { body } = render(ScriptImpactReview, { props: { documentId: 'main', segment: moved } });
   expect(body).toContain('Screenplay context changed.');
-  expect(body).toContain('Entered: E. Left: A.');
+  expect(body).toContain('Now nearby: E. No longer nearby: A.');
   expect(body).toContain('Preview update');
   expect(body).not.toMatch(/<button[^>]*disabled[^>]*>Preview update/);
   expect(moved.blocks[0]?.block.text).toBe('  Canonical B — 雨\n\n');
@@ -229,6 +229,8 @@ it('renders Bible membership changes with exact field evidence and preserves can
   expect(whatChanged(cause)).toBe('Other bible entries now belong with this scene.');
   cause.dependency_id = 'generation.B.context';
   expect(whatChanged(cause)).toBe('The scenes around this one changed.');
+  cause.dependency_id = 'generation.B.arc_membership';
+  expect(whatChanged(cause)).toBe('The arcs this scene belongs to changed.');
 });
 
 it('explains a consumed Bible name edit and removal through explicit screenplay review', () => {

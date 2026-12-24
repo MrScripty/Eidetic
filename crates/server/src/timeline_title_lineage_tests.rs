@@ -490,7 +490,7 @@ async fn targeted_title_prompt_and_acceptance_preserve_manual_text_and_refresh_l
         assert_eq!(before.segment, after.segment);
         for (before, after) in before.blocks.iter().zip(&after.blocks) {
             if before.block.id == generation.payload.block.block_id {
-                assert_eq!(after.block.text, PREVIEW);
+                assert_eq!(after.block.text, PREVIEW.trim_end());
             } else {
                 assert_eq!(before, after);
             }

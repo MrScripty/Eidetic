@@ -189,7 +189,7 @@ async fn deterministic_provider_receives_canonical_authored_evidence_and_resolve
     })
     .await
     .unwrap();
-    assert_eq!(output, "  Proposed B\n\n");
+    assert_eq!(output, "  Proposed B");
 }
 
 #[tokio::test]
@@ -213,4 +213,20 @@ async fn failed_or_empty_provider_output_never_returns_a_partial_preview() {
             .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn a_preview_loses_only_the_blank_lines_around_it() {
+    let (conn, _, _, b, _) = fixture();
+    let binding = capture(&conn, &request(&conn, &b).payload).unwrap();
+    let text = preview_with_provider(&binding, |_| async move {
+        let result: GenerateStream = Box::pin(stream::iter([
+            Ok("\n  Rain.\n\n".into()),
+            Ok("Eli waits.\n\n".into()),
+        ]));
+        Ok(result)
+    })
+    .await
+    .unwrap();
+    assert_eq!(text, "  Rain.\n\nEli waits.");
 }

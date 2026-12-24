@@ -394,9 +394,9 @@ def open_project(application, window, name):
 
 def connect_provider(application, window):
     click_toggle(application, 'AI', window)
-    click_button(application, 'Save & Connect', window)
+    reveal_button(application, 'Save & Connect', window)
     wait_for('connected provider fixture', lambda: find(application,
-        lambda n: 'Connected' in text_of(n)))
+        lambda n: text_of(n).strip() == 'Saved. The AI is ready.'))
 
 
 def timeline_clip(application, name):
@@ -440,14 +440,13 @@ def open_proposals(application, window):
 
 def review_cause(application, window, cause):
     """The selected scene's own review notice names this changed input."""
-    def causes():
-        notice = reveal(application, lambda n: n.name == 'Screenplay needs review')
-        return [n for n in walk(notice) if n.getRole() == pyatspi.ROLE_LIST_ITEM] if notice else None
     def listed():
-        found = causes()
-        if found == []:
-            click_control(reveal(application, lambda n: n.name == 'What changed'), window)
-        return next((n for n in found or [] if cause in text_of(n) and visible(n)), None)
+        notice = reveal(application, lambda n: n.name == 'Screenplay needs review')
+        item = next((n for n in walk(notice) if n.getRole() == pyatspi.ROLE_LIST_ITEM
+                     and any(cause in text_of(part) for part in walk(n))), None) if notice else None
+        if item:
+            item.queryComponent().scrollTo(pyatspi.SCROLL_ANYWHERE)
+        return item if item and visible(item) else None
     return wait_for('review cause ' + cause, listed)
 
 
@@ -504,7 +503,11 @@ def focus_line(application, window, description, locate):
         left, top, right, bottom = writing_area(application, window)
         # A line under the footer or sidebar can still count as showing.
         return node if top <= rect[1] and rect[1] + rect[3] <= bottom else None
-    click_control(wait_for(description, located), window)
+    node = wait_for(description, located)
+    # Click the words: a line that ends in breaks is taller than its words.
+    words = text_of(node).rstrip()
+    rect = list(node.queryText().getRangeExtents(0, len(words), pyatspi.XY_SCREEN)) if words else None
+    click_control(node, window, rect)
     wait_for('caret on the page', lambda: screenplay_page(application).getState()
              .contains(pyatspi.STATE_FOCUSED))
 
@@ -553,11 +556,14 @@ def write_scene(application, window, scene_name, scene):
 
 
 def rewrite_line(application, window, before, after):
-    """Select one line of the page with the keyboard and type its replacement."""
+    """Select the words of one line with the keyboard and type others; its breaks stay."""
+    words = after.rstrip('\n')
+    if after[len(words):] != before[len(before.rstrip('\n')):]:
+        raise RuntimeError('A rewritten line keeps its trailing breaks')
     focus_line(application, window, 'page line ' + repr(before), lambda: line_with(application, before))
     press('Home')
     press('shift+End')
-    type_line(after)
+    type_line(words)
     wait_for('exact rewritten line on the page', lambda: line_with(application, after) is not None)
 
 
@@ -673,10 +679,14 @@ def reveal(application, predicate):
 
 
 def reveal_button(application, label, window):
-    node = wait_for('reachable button ' + label, lambda: reveal(application,
-        lambda n: n.getRole() == pyatspi.ROLE_PUSH_BUTTON
-        and n.getState().contains(pyatspi.STATE_ENABLED) and n.name == label))
-    click_control(node, window)
+    last = []
+    def settled():
+        node = reveal(application, lambda n: n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+                      and n.getState().contains(pyatspi.STATE_ENABLED) and n.name == label)
+        # A panel that is still loading can grow and push the button out again.
+        last.append(bounds(node) if node else None)
+        return node if node and last[-2:] == [last[-1]] * 2 else None
+    click_control(wait_for('reachable button ' + label, settled), window)
 
 
 class NativeRun:

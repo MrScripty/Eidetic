@@ -249,7 +249,7 @@ def relationship_flow(application, window, database, fixture, evidence, checkpoi
         raise RuntimeError('Relationship edit changed the saved manual draft')
     bible.require_draft_on_page(application)
     ui.select_clip(application, window, fixture['b']['name'])
-    ui.review_cause(application, window, 'Bible relationship changed.')
+    ui.review_cause(application, window, 'A connection in the bible changed.')
     evidence['bible_relationship'].update(edited_edge=list(changed), saved_scripts_and_placement_preserved=True,
         exact_manual_draft_preserved=True)
     inspect_saved_label(application, window, database, changed)

@@ -18,16 +18,17 @@ CHANGED_NOTES = 'Exact changed scene notes: Mara has already left the station.\n
 ANCHOR = 'Exact manual new-scene anchor B.\n'
 A = 'Exact existing authored scene A.\n\n'
 OUTPUT = 'Synthetic immediate output: Mara waits beside the station.'
-HUMAN = 'Exact human line saved during delayed generation.'
+HUMAN = 'Exact human line saved during delayed generation.\n\n'
 DELAYED = 'Synthetic delayed response that must not enter the script.'
-# A saved line is shown without its trailing breaks once the page reads it back.
-SHOWN = [OUTPUT, ANCHOR.rstrip()]
+# The page keeps the breaks at the end of the writer's line.
+SHOWN = [OUTPUT, ANCHOR]
 BLOCKED = 'zq'
 # The manual anchor is the only text of scene B the prompt may show. The AI writes
 # the two gaps around it and never returns it.
 SCENE = ('[GAP 1]\n[ANCHOR 1 of 1 | between gap 1 and gap 2 | block_type=action]\n'
          f'{ANCHOR}\n[/ANCHOR 1]\n[GAP 2]\n')
-REFUSAL = 'generation target changed; saved screenplay was preserved, generate again from current context'
+REFUSAL = ('The story changed while the AI was writing',
+           'Its draft was based on the old version, so it was not used.')
 
 
 def gap_answer(text):
@@ -237,7 +238,7 @@ def refuse_outdated_answer(run, b_id, scene):
     # scene A right after proves that these key presses do reach the page.
     ui.focus_line(application, window, 'generated line of the busy scene', lambda: ui.line_with(application, OUTPUT))
     ui.type_line(BLOCKED)
-    ui.rewrite_line(application, window, A.strip(), HUMAN)
+    ui.rewrite_line(application, window, A, HUMAN)
     human = ui.wait_saved('human line saved in another scene', database, a_id, [('action', HUMAN)])
     if not ui.page_shows(application, SHOWN) or ui.blocks(database, b_id) != scene:
         raise RuntimeError('Typing changed a scene while the AI was writing it')
@@ -251,11 +252,13 @@ def refuse_outdated_answer(run, b_id, scene):
 
     CanonicalProvider.release.set()
     def visible_refusal():
-        banner = ui.reveal(application, lambda n: ui.text_of(n).strip().startswith('invalid value: ' + REFUSAL)
-                           or ui.text_of(n).strip().startswith(REFUSAL))
+        def said(node):
+            return [text for text in (ui.text_of(part).strip() for part in ui.walk(node)) if text]
+        banner = ui.reveal(application, lambda n: n.getRoleName() in ('alert', 'notification')
+                           and all(any(line in text for text in said(n)) for line in REFUSAL))
         if banner is None:
             return None
-        run.evidence['refusal_accessibility'] = {'role': banner.getRoleName(), 'exact_text': ui.text_of(banner)}
+        run.evidence['refusal_accessibility'] = {'role': banner.getRoleName(), 'exact_text': said(banner)}
         return banner
     ui.wait_for('visible stale generation refusal', visible_refusal)
     # A late write would follow the refusal, so look again after automatic saving is due.

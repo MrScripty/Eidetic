@@ -48,7 +48,7 @@ class SceneOrderProviderTests(unittest.TestCase):
             status, data = send('preview', 'FECD', f'\n{driver.MANUAL}\ncontext_changed')
             self.assertEqual(status, 200)
             text = ''.join(json.loads(event.removeprefix('data: '))['choices'][0]['delta']['content'] for event in data.strip().split('\n\n')[:-1])
-            self.assertEqual(text, driver.PROPOSED)
+            self.assertEqual(text, driver.PROPOSED + '\n\n')
             driver.ui.require_accepted_preview(provider.records)
             self.assertTrue(all(r['real_model'] is False for r in provider.records))
             self.assertEqual(send('preview', 'FECD', f'\n{driver.MANUAL}\ncontext_changed')[0], 422)

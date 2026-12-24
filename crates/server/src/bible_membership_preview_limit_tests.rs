@@ -96,7 +96,7 @@ async fn real_node_limit_refuses_blind_membership_preview_then_restored_context_
         assert!(!impact(&conn, &b).needs_review);
         assert_eq!(text(&conn, &a), before_a);
         assert_eq!(text(&conn, &c), before_c);
-        assert_eq!(text(&conn, &b), replacement);
+        assert_eq!(text(&conn, &b), replacement.trim_end());
         field(
             &mut conn,
             "Mara",
@@ -107,7 +107,7 @@ async fn real_node_limit_refuses_blind_membership_preview_then_restored_context_
             cause.reason == ScriptImpactReason::Changed
                 && matches!(&cause.input, SemanticDependencyEndpoint::BibleField { field_id: Some(id), .. } if id.as_str() == "Mara.motivation")
         }), "Explicit acceptance refreshes actual new-value lineage");
-        assert_eq!(text(&conn, &b), replacement);
+        assert_eq!(text(&conn, &b), replacement.trim_end());
     }
 }
 

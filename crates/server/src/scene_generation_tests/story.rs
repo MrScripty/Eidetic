@@ -197,6 +197,17 @@ async fn planning_can_be_turned_off() {
 }
 
 #[tokio::test]
+async fn blank_lines_around_an_answer_do_not_reach_the_script() {
+    let mut world = harbour(&["Mara waits at the Old Pier."]).await;
+    let _model = Model::serve(&world, [], &["\nMara waits.\n\n\nRain.\n\n", " \n\n"]);
+    world.state.ai_config.lock().plan_scenes = false;
+    world.generate(1).await.unwrap();
+    assert_eq!(world.text(1), "Mara waits.\n\n\nRain.");
+    assert!(world.generate(1).await.is_err(), "blank lines are no scene");
+    assert_eq!(world.text(1), "Mara waits.\n\n\nRain.");
+}
+
+#[tokio::test]
 async fn refused_prose_leaves_no_facts() {
     let mut world = harbour(&["Mara finds the Brass Key."]).await;
     world.line(1, ScriptBlockKind::Action, "Rain.").await;

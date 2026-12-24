@@ -135,7 +135,7 @@ async fn native_scene_order_command_refreshes_complete_window_and_reviews_only_o
     .unwrap();
     assert_eq!(
         target(&conn, b).blocks[0].block.text,
-        "Synthetic scene-order preview\n\n"
+        "Synthetic scene-order preview"
     );
     assert!(!target(&conn, b).impact.unwrap().needs_review);
     assert_eq!(

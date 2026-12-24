@@ -215,7 +215,7 @@ async fn prepare(state: &AppState) -> Result<serde_json::Value, Box<dyn std::err
         .find(|s| s.segment.source_node_id.as_deref() == Some(b.0.to_string().as_str()))
         .ok_or("generated B missing")?;
     if generated.blocks.first().map(|b| b.block.text.as_str())
-        != Some("Synthetic generation: B waits at the station.\n\n")
+        != Some("Synthetic generation: B waits at the station.")
         || generated.impact.as_ref().is_none_or(|i| i.needs_review)
     {
         return Err("initial generation failed or already needs review".into());
@@ -249,7 +249,8 @@ async fn prepare(state: &AppState) -> Result<serde_json::Value, Box<dyn std::err
         || reviewed.impact.as_ref().is_none_or(|i| {
             !i.causes.iter().any(|c| {
                 c.reason == ScriptImpactReason::ContextChanged
-                    && c.input_excerpt.as_deref() == Some("Entered: SCENE E. Left: SCENE A.")
+                    && c.input_excerpt.as_deref()
+                        == Some("Now nearby: SCENE E. No longer nearby: SCENE A.")
             })
         })
     {
