@@ -25,8 +25,10 @@ This directory contains the shared reactive frontend state used to coordinate th
 | `bibleGraphSchemaProjection.svelte.ts`    | Focused cache layer for backend-owned bible graph schema projections.                |
 | `objectFieldProjection.svelte.ts`         | Focused cache/action layer for backend-owned object-field projections.               |
 | `scriptDocumentProjection.svelte.ts`      | Focused cache/action layer for backend-owned script document projections.            |
-| `scriptBlockCreationSession.svelte.ts`    | Project-session owner of the transient creation draft and exact pending retry.       |
-| `scriptBlockEditSession.svelte.ts`        | Session-scoped per-block edit drafts with captured revision and exact retry.          |
+| `clipDeletion.ts`                         | Deletes a clip, and asks first when that deletes screenplay text.                    |
+| `confirmation.svelte.ts`                  | The one open question before something that cannot be undone.                          |
+| `generation.ts`                           | Saves the page, then asks the AI to write one scene.                                  |
+| `workspaceLayout.svelte.ts`               | Which panels are open around the page, kept in local storage, and focus mode.         |
 | `semanticProposalProjection.svelte.ts`    | Focused cache/action layer for semantic bible reference proposals.                   |
 | `propagationProposalProjection.svelte.ts` | Focused cache/action layer for semantic propagation proposals.                       |
 | `changeReviewProjection.svelte.ts`        | Focused cache layer for backend-owned change history review projections.             |
@@ -41,7 +43,7 @@ This directory contains the shared reactive frontend state used to coordinate th
 `timelineProjectionLifecycle.test.ts` covers deferred refresh/command responses
 across session clears and concurrent requests.
 `scriptDocumentProjectionLifecycle.test.ts` covers the same boundary for script
-reads, block edits and locks: a cleared document's requests must not publish into
+reads, scene saves and locks: a cleared document's requests must not publish into
 its next cache lifetime, and one completed request must not hide another pending
 request.
 
@@ -92,8 +94,10 @@ continues.
 | `timelineReorderSession.svelte.ts` | Session-scoped per-clip sibling reorder intent, immutable retries and original owned receipts; canonical order and placement remain in SQLite/projections. |
 | `timelineArcsSession.svelte.ts` | Session-scoped per-clip arc assignment drafts, immutable retries and owned save receipts; canonical membership remains in SQLite/projections. |
 | `timelinePlacementSession.svelte.ts` | Transient UI state | Captured per-node placement intent and immutable uncertain retry within the editor session. | Canonical placement and review remain backend/projection-owned. |
-| `scriptBlockEditSession.svelte.ts`        | Transient UI state                  | Retains independent block text drafts, captured revisions and immutable pending edits across Script consumer replacement. | Keep session scoped; canonical text and propagation remain backend/projection-owned. |
-| `scriptBlockCreationSession.svelte.ts`    | Transient UI state                  | Retains captured creation context, text and immutable pending payload/ID across Script consumer lifetimes; project activation replaces its owner. | Keep session scoped; canonical screenplay remains backend-owned and projection-backed.                        |
+| `clipDeletion.ts` | Transient command application | Saves the page, reads both projections to see what would be lost, asks, then sends the backend delete. | Keep the single delete path for the toolbar, context menu and keyboard. |
+| `confirmation.svelte.ts` | Transient UI state | Holds the open question and its answer. | Keep. |
+| `generation.ts` | Transient command application | Starts a generation after the page is saved. Refusals become the editor's generation error. | Keep; the backend owns generation and what it may change. |
+| `workspaceLayout.svelte.ts` | Transient UI state | Panel visibility. Focus mode is never kept, so the app always starts with its controls. | Keep. |
 | `scriptDocumentProjection.svelte.ts`      | Projection cache and command bridge | Caches backend script document projections and replaces cache from command responses with stale-response guards.                          | Keep.                                                                                                         |
 | `semanticProposalProjection.svelte.ts`    | Projection cache and command bridge | Caches backend semantic proposal list and replaces cache from command responses with stale-response guards.                               | Keep.                                                                                                         |
 | `shortcuts.svelte.ts`                     | Transient UI infrastructure         | Owns in-memory shortcut registrations.                                                                                                    | Keep; ensure cleanup on component unmount remains deterministic.                                              |
@@ -116,26 +120,14 @@ continues.
   their original selected node, editor session and handler remain current, in
   addition to request/version guards. They never change selection or rebase local
   screenplay/placement drafts or accept pending propagation proposals.
-- Existing-block edit drafts are keyed by document/block in the active project
-  session. Navigation, selection and canonical refresh cannot silently replace
-  draft text or its captured base revision. An uncertain edit retries its exact
-  payload/ID; only exact known native edit refusals unlock correction/discard.
-  Explicit reload discards a draft only after its canonical read succeeds.
-  Saved-text comparison uses the existing canonical read; its snapshot is
-  separate from the retained draft. Only explicit continuation advances the
-  expected draft revision, and later Save still rechecks it in the backend.
-  Project activation resets these transient owners; this does not persist drafts
-  across application restart or cancel admitted backend writes.
-- The creation draft belongs to the active project session. Script/Graph/Split
-  navigation and Script panel replacement retain its text, captured source and
-  exact pending payload/ID, including acknowledgement failure while no Script
-  consumer exists. Project activation replaces the owner; old callers cannot
-  submit another command into the new session, and old completions cannot mutate
-  its draft. This is transient memory, not persistence across application restart
-  or cancellation of an already admitted backend write.
-- Successful manual block creation replaces the screenplay cache from its
-  canonical response and invalidates prompt memory. Refusal leaves cache and
-  context revision unchanged; existing lifetime/version guards reject late data.
+- Unsaved screenplay text belongs to the open script in `../pages`, not to a
+  store. The script projection takes whole-scene saves (`applySceneRevision`,
+  `applySceneStart`) and publishes their canonical response. A refusal leaves the
+  cache and the prompt context revision unchanged.
+- Activating or leaving a project ends the open script. Callers save the pages
+  first, and `AppShell` asks before it leaves text that could not be saved.
+- A second generation context for the same scene means the backend is trying
+  again, so the streamed text starts over.
 - Targeted preview responses populate the existing propagation proposal store.
   Failed/stale previews retain prior review state and expose the refusal. Explicit
   accept/reject commands remain separate from preview creation.
@@ -159,7 +151,7 @@ continues.
   the latest-started request can report an error. This is cache ownership, not
   backend project custody or cancellation of in-flight writes/caller effects.
 - Clearing a script document cache removes its lifetime identity. Earlier reads,
-  block commands and lock commands still return their original results or reject
+  scene saves and lock commands still return their original results or reject
   for their callers, but cannot publish projection, error or pending state into
   the replacement lifetime. Within each document lifetime, envelope versions
   govern replacement, pending counts every outstanding request, and only the
@@ -228,7 +220,7 @@ Context influence changes invalidate cached prompt context and refresh canonical
 Story arc changes use the same event ownership: invalidate cached prompt context
 and refresh canonical arc, screenplay and context-stack projections. The backend
 captures consumed arc fields and identifies affected saved blocks. Event refresh
-preserves per-block manual drafts, pending proposals and placement intent; it
+preserves unsaved page text, pending proposals and placement intent; it
 never accepts a targeted update or rewrites saved screenplay in the frontend.
 
 Bible relationship label writes forward the editor's original expected edge
@@ -290,14 +282,5 @@ qualify shared inspectors, clean/dirty forms, selection ABA, delayed read succes
 and failure, project reset, wrong-node payloads and newer request ownership.
 
 
-The existing per-block authoring session also owns saved-block removal confirmation and immutable retries. Orphaned removal receipts remain reachable in ScriptPanel after canonical refresh removes their blocks. Removing a block refreshes the document and invalidates derived screenplay context; project retirement clears session ownership.
-
-Session-owner registration runs untracked because block components obtain it through a client derived read; the reactive map still publishes orphan receipt membership to ScriptPanel. A client-compiled regression complements SSR lifetime tests.
-
 `timelineTitleSession` owns transient clip title intents in the current editor
 session; live projection refresh never silently rebases an authored pending title.
-
-The existing scriptBlockEditSession exposes active owners absent from the current
-document projection, preserving exact text and original save retry. This is a
-read of current session drafts, not a new recovery store or canonical ownership.
-Session reset retires the collection as before; unrelated drafts stay independent.

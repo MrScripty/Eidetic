@@ -15,11 +15,11 @@
 </script>
 
 <div class="beat-actions">
-  <button type="button" class="plan-btn" onclick={onplan} disabled={planning || !notes.trim()}>
+  <button type="button" class="quiet-button" onclick={onplan} disabled={planning || !notes.trim()}>
     {planning
-      ? 'Planning...'
+      ? 'Planning'
       : hasChildren
-        ? `Replan ${childLevelName}s`
-        : `Plan ${childLevelName}s`}
+        ? `Plan ${childLevelName.toLowerCase()}s again`
+        : `Plan ${childLevelName.toLowerCase()}s with AI`}
   </button>
 </div>

@@ -1,11 +1,11 @@
 export function beatContentStatusLabel(status: string): string {
   switch (status) {
     case 'Empty':
-      return 'No content';
+      return 'Empty';
     case 'NotesOnly':
-      return 'Notes written';
+      return 'Has a note';
     case 'Generating':
-      return 'AI generating...';
+      return 'AI is writing';
     case 'HasContent':
       return 'Has content';
     default:

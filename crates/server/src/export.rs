@@ -1,249 +1,137 @@
-use eidetic_core::contracts::{ScriptBlockKind, ScriptDocumentProjection, ScriptSegmentProjection};
-use eidetic_core::script::element::ScriptElement;
-use eidetic_core::script::format::parse_script_elements;
-use genpdf::elements::{Break, PageBreak, Paragraph, StyledElement};
-use genpdf::fonts::FontFamily;
-use genpdf::style::Style;
-use genpdf::{Alignment, Document, Margins, SimplePageDecorator, Size};
+//! Turns the saved screenplay into files other people can open.
+use std::io::BufWriter;
 
-/// Common font search paths on Linux.
-const FONT_SEARCH_DIRS: &[&str] = &[
-    "/usr/share/fonts/truetype/liberation",
-    "/usr/share/fonts/liberation-mono",
-    "/usr/share/fonts/truetype/liberation2",
-    "/usr/share/fonts/TTF",
-];
+use eidetic_core::contracts::ScriptSpanProvenance;
+use eidetic_core::contracts::{ScriptBlockKind, ScriptBlockProjection, ScriptDocumentProjection};
+use eidetic_core::script::layout::{Page, layout};
+use eidetic_core::script::{Element, fdx, fountain};
+use printpdf::{IndirectFontRef, Mm, PdfDocument, PdfLayerReference};
+use serde::Deserialize;
 
-/// Try to load Liberation Mono (metrically identical to Courier) from system fonts.
-fn load_font_family() -> Result<FontFamily<genpdf::fonts::FontData>, String> {
-    for dir in FONT_SEARCH_DIRS {
-        if let Ok(family) =
-            genpdf::fonts::from_files(dir, "LiberationMono", Some(genpdf::fonts::Builtin::Courier))
-        {
-            return Ok(family);
-        }
-    }
-    // Fallback: try without builtin flag (will embed the font instead).
-    for dir in FONT_SEARCH_DIRS {
-        if let Ok(family) = genpdf::fonts::from_files(dir, "LiberationMono", None) {
-            return Ok(family);
-        }
-    }
-    Err(
-        "Could not find LiberationMono fonts. Install fonts-liberation or liberation-mono-fonts."
-            .into(),
-    )
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/CourierPrime-Regular.ttf");
+const BOLD: &[u8] = include_bytes!("../assets/fonts/CourierPrime-Bold.ttf");
+
+const INCH: f64 = 25.4;
+const LETTER: (f64, f64) = (8.5 * INCH, 11.0 * INCH);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Pdf,
+    Fdx,
+    Fountain,
 }
 
-/// Generate a formatted screenplay PDF from a backend-owned script document projection.
-///
-/// Follows standard TV screenplay conventions:
-/// - Courier 12pt on US Letter (8.5" x 11")
-/// - 1.5" left margin, 1" right margin
-/// - Scene headings bold ALL CAPS
-/// - Character names centered ALL CAPS
-/// - Dialogue indented (center-aligned approximation)
-/// - Transitions right-aligned
-pub fn generate_screenplay_pdf(
-    project_name: &str,
+impl ExportFormat {
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Fdx => "fdx",
+            Self::Fountain => "fountain",
+        }
+    }
+}
+
+pub(crate) fn render(
+    format: ExportFormat,
+    title: &str,
     projection: &ScriptDocumentProjection,
 ) -> Result<Vec<u8>, String> {
-    let font_family = load_font_family()?;
-
-    let mut doc = Document::new(font_family);
-    doc.set_font_size(12);
-
-    // US Letter in mm: 215.9 x 279.4.
-    doc.set_paper_size(Size::new(215.9, 279.4));
-
-    // Margins via page decorator.
-    // Left 1.5" = 38.1mm, Right 1" = 25.4mm, Top/Bottom 1" = 25.4mm.
-    let mut decorator = SimplePageDecorator::new();
-    decorator.set_margins(Margins::trbl(25.4, 25.4, 25.4, 38.1));
-    doc.set_page_decorator(decorator);
-
-    // Title page.
-    doc.push(Break::new(8.0));
-    let title = Paragraph::new(project_name).aligned(Alignment::Center);
-    doc.push(StyledElement::new(title, Style::new().bold()));
-    doc.push(Break::new(1.0));
-
-    // Start new page for content.
-    doc.push(PageBreak::new());
-
-    for elem in script_document_elements(projection) {
-        render_element(&mut doc, &elem);
+    let elements = script_elements(projection);
+    if elements.is_empty() {
+        return Err("There is nothing to export yet. Write a scene first.".into());
     }
-
-    let mut buf = Vec::new();
-    doc.render(&mut buf).map_err(|e| e.to_string())?;
-    Ok(buf)
+    match format {
+        ExportFormat::Pdf => pdf(title, &layout(&elements).pages),
+        ExportFormat::Fdx => Ok(fdx::write(title, &elements).into_bytes()),
+        ExportFormat::Fountain => Ok(fountain::write(title, &elements).into_bytes()),
+    }
 }
 
-pub(crate) fn script_document_elements(
-    projection: &ScriptDocumentProjection,
-) -> Vec<ScriptElement> {
+pub(crate) fn script_elements(projection: &ScriptDocumentProjection) -> Vec<Element> {
     projection
         .segments
         .iter()
-        .flat_map(segment_elements)
+        .flat_map(|segment| &segment.blocks)
+        .flat_map(block_elements)
         .collect()
 }
 
-fn segment_elements(segment: &ScriptSegmentProjection) -> Vec<ScriptElement> {
-    segment
-        .blocks
+fn block_elements(block: &ScriptBlockProjection) -> Vec<Element> {
+    let generated = block
+        .spans
         .iter()
-        .flat_map(|block| {
-            let text = block.block.text.trim();
-            if text.is_empty() {
-                return Vec::new();
-            }
-            match block.block.block_kind {
-                ScriptBlockKind::SceneHeading => {
-                    vec![ScriptElement::SceneHeading(text.to_string())]
-                }
-                ScriptBlockKind::Action => parse_script_elements(text),
-                ScriptBlockKind::Character => vec![ScriptElement::Character(text.to_string())],
-                ScriptBlockKind::Parenthetical => {
-                    vec![ScriptElement::Parenthetical(
-                        text.trim_start_matches('(')
-                            .trim_end_matches(')')
-                            .to_string(),
-                    )]
-                }
-                ScriptBlockKind::Dialogue => vec![ScriptElement::Dialogue(text.to_string())],
-                ScriptBlockKind::Transition => vec![ScriptElement::Transition(text.to_string())],
-                ScriptBlockKind::Shot | ScriptBlockKind::Note => {
-                    vec![ScriptElement::Action(text.to_string())]
-                }
-            }
-        })
-        .collect()
+        .any(|span| span.provenance == ScriptSpanProvenance::AiGenerated);
+    read_block(&block.block.block_kind, &block.block.text, generated)
 }
 
-fn render_element(doc: &mut Document, elem: &ScriptElement) {
-    match elem {
-        ScriptElement::SceneHeading(s) => {
-            doc.push(Break::new(0.5));
-            let p = Paragraph::new(s.to_uppercase());
-            doc.push(StyledElement::new(p, Style::new().bold()));
-            doc.push(Break::new(0.5));
-        }
-        ScriptElement::Action(s) => {
-            doc.push(Paragraph::new(s.as_str()));
-            doc.push(Break::new(0.3));
-        }
-        ScriptElement::Character(s) => {
-            doc.push(Break::new(0.3));
-            let p = Paragraph::new(s.to_uppercase()).aligned(Alignment::Center);
-            doc.push(p);
-        }
-        ScriptElement::Parenthetical(s) => {
-            let text = format!("({s})");
-            let p = Paragraph::new(text).aligned(Alignment::Center);
-            doc.push(p);
-        }
-        ScriptElement::Dialogue(s) => {
-            let p = Paragraph::new(s.as_str()).aligned(Alignment::Center);
-            doc.push(p);
-        }
-        ScriptElement::Transition(s) => {
-            doc.push(Break::new(0.3));
-            let p = Paragraph::new(s.to_uppercase()).aligned(Alignment::Right);
-            doc.push(p);
-            doc.push(Break::new(0.3));
+/// An AI passage is stored as one action block holding a whole scene of plain
+/// screenplay text. Everything else already is a single element.
+pub fn read_block(kind: &ScriptBlockKind, text: &str, generated: bool) -> Vec<Element> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let first = text.trim_start().lines().next().unwrap_or_default();
+    let passage = *kind == ScriptBlockKind::Action
+        && (generated
+            || text.trim().contains("\n\n")
+            || (text.trim().contains('\n') && fountain::is_heading(first)));
+    if passage {
+        return fountain::read_passage(text);
+    }
+    vec![Element {
+        kind: kind.clone(),
+        text: text.trim_matches('\n').to_owned(),
+    }]
+}
+
+fn pdf(title: &str, pages: &[Page]) -> Result<Vec<u8>, String> {
+    let (document, page, layer) = PdfDocument::new(title, Mm(LETTER.0), Mm(LETTER.1), "Script");
+    let font = |bytes: &[u8]| {
+        document
+            .add_external_font(bytes)
+            .map_err(|error| error.to_string())
+    };
+    let fonts = (font(REGULAR)?, font(BOLD)?);
+
+    let title = title.to_uppercase();
+    let column = 42usize.saturating_sub(title.chars().count() / 2);
+    let layer = document.get_page(page).get_layer(layer);
+    write_line(&layer, &fonts.1, 24, column, &title);
+
+    for content in pages {
+        let (page, layer) = document.add_page(Mm(LETTER.0), Mm(LETTER.1), "Script");
+        let layer = document.get_page(page).get_layer(layer);
+        for line in &content.lines {
+            let font = if line.bold { &fonts.1 } else { &fonts.0 };
+            write_line(&layer, font, line.row, line.column, &line.text);
         }
     }
+    let mut bytes = Vec::new();
+    document
+        .save(&mut BufWriter::new(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+/// Rows are a sixth of an inch and columns a tenth, measured from the top left.
+fn write_line(
+    layer: &PdfLayerReference,
+    font: &IndirectFontRef,
+    row: usize,
+    column: usize,
+    text: &str,
+) {
+    let baseline = (row as f64 + 0.75) / 6.0 * INCH;
+    layer.use_text(
+        text,
+        12.0,
+        Mm(column as f64 / 10.0 * INCH),
+        Mm(LETTER.1 - baseline),
+        font,
+    );
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use eidetic_core::contracts::{
-        ScriptBlock, ScriptBlockId, ScriptBlockProjection, ScriptDocument, ScriptDocumentId,
-        ScriptSegment, ScriptSegmentId, ScriptSegmentStatus,
-    };
-
-    #[test]
-    fn script_document_elements_follow_projection_order() {
-        let projection = script_projection(vec![
-            (ScriptBlockKind::SceneHeading, "INT. KITCHEN - MORNING"),
-            (ScriptBlockKind::Action, "Ada enters with a wet umbrella."),
-            (ScriptBlockKind::Character, "ADA"),
-            (ScriptBlockKind::Parenthetical, "(quietly)"),
-            (ScriptBlockKind::Dialogue, "It followed me home."),
-            (ScriptBlockKind::Transition, "CUT TO:"),
-        ]);
-
-        let elements = script_document_elements(&projection);
-
-        assert_eq!(
-            elements,
-            vec![
-                ScriptElement::SceneHeading("INT. KITCHEN - MORNING".to_string()),
-                ScriptElement::Action("Ada enters with a wet umbrella.".to_string()),
-                ScriptElement::Character("ADA".to_string()),
-                ScriptElement::Parenthetical("quietly".to_string()),
-                ScriptElement::Dialogue("It followed me home.".to_string()),
-                ScriptElement::Transition("CUT TO:".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn script_document_elements_drop_empty_blocks_and_parse_action_text() {
-        let projection = script_projection(vec![
-            (ScriptBlockKind::Action, "   "),
-            (ScriptBlockKind::Action, "EXT. BEACH - DAY\n\nAda runs."),
-        ]);
-
-        let elements = script_document_elements(&projection);
-
-        assert_eq!(
-            elements,
-            vec![
-                ScriptElement::SceneHeading("EXT. BEACH - DAY".to_string()),
-                ScriptElement::Action("Ada runs.".to_string()),
-            ]
-        );
-    }
-
-    fn script_projection(blocks: Vec<(ScriptBlockKind, &str)>) -> ScriptDocumentProjection {
-        ScriptDocumentProjection {
-            document: ScriptDocument {
-                id: ScriptDocumentId::new("script.document.main").unwrap(),
-                title: "Pilot".to_string(),
-                sort_order: 0,
-            },
-            segments: vec![ScriptSegmentProjection {
-                impact: None,
-                segment: ScriptSegment {
-                    id: ScriptSegmentId::new("script.segment.beat-1").unwrap(),
-                    document_id: ScriptDocumentId::new("script.document.main").unwrap(),
-                    source_node_id: Some("node.beat.opening".to_string()),
-                    start_ms: 1_000,
-                    end_ms: 5_000,
-                    status: ScriptSegmentStatus::Current,
-                    sort_order: 1,
-                },
-                blocks: blocks
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (block_kind, text))| ScriptBlockProjection {
-                        revision_event_id: None,
-                        block: ScriptBlock {
-                            id: ScriptBlockId::new(format!("script.block.{index}")).unwrap(),
-                            segment_id: ScriptSegmentId::new("script.segment.beat-1").unwrap(),
-                            block_kind,
-                            text: text.to_string(),
-                            sort_order: index as u32,
-                        },
-                        spans: Vec::new(),
-                        locks: Vec::new(),
-                    })
-                    .collect(),
-            }],
-        }
-    }
-}
+#[path = "export_tests.rs"]
+mod tests;

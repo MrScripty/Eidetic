@@ -14,6 +14,7 @@ This directory defines host-agnostic command, event, revision, and projection co
 | `bible_graph_defaults.rs` | Built-in story-bible schema defaults used to project expected empty parts and fields for known graph schemas. |
 | `bible_render_graph.rs` | Disposable Bevy-facing story-bible graph projection DTOs, deterministic layout helpers, and neighborhood indexes derived from canonical graph rows. |
 | `context_influence.rs` | Timeline context stack with optional exact saved screenplay evidence and recorded evaluation/influence contracts. |
+| `script_scene.rs` | Whole-scene save commands: every line of a scene, the revisions it was based on, and a scene that becomes two. |
 | `script_document.rs` | Canonical script document, segment, block, span, lock, patch, projection and guarded manual edit contracts, including optional authored type and owned consumed-type receipts. |
 | `script_impact_review.rs` | Explicit targeted preview request, bounded author-selected recall identities and captured screenplay/world-context evidence for revision-bound propagation proposals. |
 | `story_memory.rs` | Story facts with where they start, stop and are stated, plus the commands that record, revise, retire and place them, and what a generated scene saves with its text. |

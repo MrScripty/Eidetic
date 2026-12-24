@@ -34,27 +34,27 @@ it('renders retained exact draft, explicit save and discard controls', () => {
   fixture();
   const html = render(TimelineNotesEditor, { props: { node } }).body;
   expect(html).toContain('  Exact draft — 雨.\n\n  ');
-  expect(html).toContain('Save Notes');
-  expect(html).toContain('Discard draft and read saved Notes');
-  expect(html).toContain('Unsaved Notes draft');
+  expect(html).toMatch(/>\s*Save note<|Not saved yet/);
+  expect(html).toContain('saved when you leave this field');
 });
 it('shows canonical conflict separately while retaining the author draft', () => {
   fixture().observe({ ...node.notes_read!, notes: 'Concurrent Notes', revision_event_id: 'new' });
   const html = render(TimelineNotesEditor, { props: { node } }).body;
   expect(html).toContain('Exact draft');
-  expect(html).toContain('Current saved Notes');
+  expect(html).toContain('The saved note changed');
   expect(html).toContain('Concurrent Notes');
-  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Save Notes/);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Save note/);
 });
 it('permits immutable uncertain retry after a late lock, but keeps discard and text disabled', () => {
   fixture().state.uncertain = true;
   const html = render(TimelineNotesEditor, { props: { node: { ...node, locked: true } } }).body;
-  expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>\s*Retry exact save/);
+  expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>\s*Retry this save/);
   expect(html).toMatch(/<textarea[^>]*disabled/);
-  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Discard draft/);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Use the saved note/);
 });
 it('blocks a fresh save on a locked clip', () => {
   fixture();
   const html = render(TimelineNotesEditor, { props: { node: { ...node, locked: true } } }).body;
-  expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Save Notes/);
+  expect(html).toContain('This clip is locked. Unlock it to save the note.');
+  expect(html).not.toContain('Save note');
 });

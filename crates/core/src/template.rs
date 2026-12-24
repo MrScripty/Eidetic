@@ -2,12 +2,16 @@ use crate::project::Project;
 use crate::story::arc::{ArcType, Color, StoryArc};
 use crate::timeline::Timeline;
 use crate::timeline::node::{BeatType, NodeId, StoryLevel, StoryNode};
-use crate::timeline::structure::EpisodeStructure;
+use crate::timeline::structure::{EpisodeStructure, SegmentType, StructureSegment};
 use crate::timeline::timing::TimeRange;
 
-/// Pre-configured project templates for different TV subgenres.
+/// Starting points for a new project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
+    /// One empty scene and no assumed structure.
+    Blank,
+    /// Three-act feature film with one empty scene in each act.
+    Feature,
     /// Multi-cam sitcom (Seinfeld-style): rapid A/B cutting, shorter beats.
     MultiCam,
     /// Single-cam dramedy (Scrubs-style): longer, flowing scenes.
@@ -28,6 +32,93 @@ const ACT_TIMES: [(u64, u64); 5] = [
     (1_290_000, 1_320_000),
 ];
 
+/// By convention one page of screenplay plays for about one minute.
+pub const PAGE_MS: u64 = 60_000;
+
+fn blank_project(name: String) -> Project {
+    let scene = |start_ms, end_ms| ("Scene 1".to_owned(), TimeRange { start_ms, end_ms });
+    structured_project(
+        name,
+        "Blank",
+        vec![("Script", vec![scene(0, 10 * PAGE_MS)])],
+    )
+}
+
+fn feature_project(name: String) -> Project {
+    let scene = |name: &str, start: u64, end: u64| {
+        let range = TimeRange {
+            start_ms: start * PAGE_MS,
+            end_ms: end * PAGE_MS,
+        };
+        (name.to_owned(), range)
+    };
+    structured_project(
+        name,
+        "Feature Film",
+        vec![
+            ("Act One", vec![scene("Opening", 0, 27)]),
+            ("Act Two", vec![scene("Act Two opening", 27, 82)]),
+            ("Act Three", vec![scene("Act Three opening", 82, 110)]),
+        ],
+    )
+}
+
+/// Build a project from named acts and their scenes, in playing order. Scenes
+/// must follow each other without gaps.
+pub fn structured_project(
+    name: String,
+    template_name: &str,
+    acts: Vec<(&str, Vec<(String, TimeRange)>)>,
+) -> Project {
+    let duration = acts
+        .iter()
+        .flat_map(|(_, scenes)| scenes)
+        .map(|(_, range)| range.end_ms)
+        .max()
+        .unwrap_or(PAGE_MS);
+    let whole = TimeRange {
+        start_ms: 0,
+        end_ms: duration,
+    };
+    let premise = StoryNode::new("Premise", StoryLevel::Premise, whole);
+    let mut segments = Vec::new();
+    let mut nodes = Vec::new();
+    for (order, (label, scenes)) in acts.into_iter().enumerate() {
+        let (Some(first), Some(last)) = (scenes.first(), scenes.last()) else {
+            continue;
+        };
+        let range = TimeRange {
+            start_ms: first.1.start_ms,
+            end_ms: last.1.end_ms,
+        };
+        segments.push(StructureSegment {
+            segment_type: SegmentType::Act,
+            time_range: range,
+            label: label.into(),
+        });
+        let mut act = StoryNode::new(label, StoryLevel::Act, range);
+        act.parent_id = Some(premise.id);
+        act.sort_order = order as u32;
+        for (order, (name, range)) in scenes.into_iter().enumerate() {
+            let mut scene = StoryNode::new(name, StoryLevel::Scene, range);
+            scene.parent_id = Some(act.id);
+            scene.sort_order = order as u32;
+            nodes.push(scene);
+        }
+        nodes.push(act);
+    }
+    let mut timeline = Timeline::new(
+        duration,
+        EpisodeStructure {
+            template_name: template_name.into(),
+            segments,
+        },
+    );
+    timeline.nodes.push(premise);
+    timeline.nodes.append(&mut nodes);
+    Project::new(name, timeline)
+}
+
 /// A scene specification used during template construction.
 struct SceneSpec {
     name: String,
@@ -40,6 +131,11 @@ struct SceneSpec {
 impl Template {
     /// Build a new project from this template with pre-placed acts, scenes, and arcs.
     pub fn build_project(self, name: impl Into<String>) -> Project {
+        match self {
+            Self::Blank => return blank_project(name.into()),
+            Self::Feature => return feature_project(name.into()),
+            Self::MultiCam | Self::SingleCam | Self::Animated => {}
+        }
         let structure = EpisodeStructure::standard_30_min();
         let mut timeline = Timeline::new(EPISODE_DURATION_MS, structure);
 
@@ -127,6 +223,7 @@ impl Template {
     /// to create the cross-cutting rhythm typical of TV comedy structure.
     fn build_interleaved_scenes(self) -> Vec<SceneSpec> {
         match self {
+            Self::Blank | Self::Feature => Vec::new(),
             // Multi-cam: rapid A/B cross-cutting with brief C-runner inserts.
             //
             // Cold Open  [0 ─────────────── 120k]  gap [120k ── 150k]
@@ -449,6 +546,14 @@ fn find_act_for_time(act_ids: &[NodeId], start_ms: u64) -> Option<NodeId> {
 mod tests {
     use super::*;
 
+    const ALL: [Template; 5] = [
+        Template::Blank,
+        Template::Feature,
+        Template::MultiCam,
+        Template::SingleCam,
+        Template::Animated,
+    ];
+
     #[test]
     fn test_multicam_template_builds_valid_project() {
         let project = Template::MultiCam.build_project("Test Episode");
@@ -487,7 +592,7 @@ mod tests {
 
     #[test]
     fn test_all_nodes_within_timeline_duration() {
-        for template in [Template::MultiCam, Template::SingleCam, Template::Animated] {
+        for template in ALL {
             let project = template.build_project("Duration Test");
             let max_end = project.timeline.total_duration_ms;
             for node in &project.timeline.nodes {
@@ -518,7 +623,7 @@ mod tests {
 
     #[test]
     fn test_scenes_do_not_overlap() {
-        for template in [Template::MultiCam, Template::SingleCam, Template::Animated] {
+        for template in ALL {
             let project = template.build_project("Overlap Test");
             let scenes = project.timeline.nodes_at_level(StoryLevel::Scene);
             for i in 1..scenes.len() {
@@ -534,6 +639,22 @@ mod tests {
                     template,
                 );
             }
+        }
+    }
+
+    #[test]
+    fn blank_and_feature_projects_are_ready_to_write_in() {
+        for (template, scenes) in [(Template::Blank, 1), (Template::Feature, 3)] {
+            let project = template.build_project("Low Tide");
+            assert_eq!(project.name, "Low Tide");
+            assert!(project.arcs.is_empty());
+            let found = project.timeline.nodes_at_level(StoryLevel::Scene);
+            assert_eq!(found.len(), scenes);
+            assert!(found.iter().all(|scene| scene.parent_id.is_some()));
+            assert_eq!(
+                found.last().unwrap().time_range.end_ms,
+                project.timeline.total_duration_ms
+            );
         }
     }
 }

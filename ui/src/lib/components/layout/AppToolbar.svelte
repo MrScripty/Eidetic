@@ -1,100 +1,166 @@
 <script lang="ts">
+  import Menu from '../common/Menu.svelte';
+  import type { ExportFormat } from '$lib/api.js';
+  import { aiStatusState } from '$lib/stores/aiStatus.svelte.js';
+  import { pageActions, pages } from '$lib/pages/pageSession.svelte.js';
+  import { projectState } from '$lib/stores/project.svelte.js';
+  import { setWorkspaceMode, workspaceModeState } from '$lib/stores/workspaceMode.svelte.js';
   import type { WorkspaceMode } from '$lib/stores/workspaceMode.svelte.js';
+  import { setPanel, workspaceLayout } from '$lib/stores/workspaceLayout.svelte.js';
 
   let {
-    onsave,
     onexport,
-    workspaceMode,
-    onworkspace,
+    onleave,
+    onshortcuts,
   }: {
-    onsave: () => void;
-    onexport: () => void;
-    workspaceMode: WorkspaceMode;
-    onworkspace: (mode: WorkspaceMode) => void;
+    onexport: (format: ExportFormat) => void;
+    onleave: () => void;
+    onshortcuts: () => void;
   } = $props();
 
-  const workspaceModes: { mode: WorkspaceMode; label: string }[] = [
+  const workspaces: { mode: WorkspaceMode; label: string }[] = [
     { mode: 'script', label: 'Script' },
-    { mode: 'graph', label: 'Graph' },
-    { mode: 'split', label: 'Split' },
+    { mode: 'graph', label: 'Bible graph' },
+    { mode: 'split', label: 'Both' },
   ];
+
+  let ai = $derived(aiStatusState.status);
+  let aiLabel = $derived(ai?.connected ? `AI ready: ${ai.model ?? 'connected'}` : 'AI is offline');
 </script>
 
-<div class="toolbar">
-  <div class="workspace-controls" role="group" aria-label="Workspace mode">
-    {#each workspaceModes as option (option.mode)}
+<header class="toolbar">
+  <button
+    type="button"
+    class="toolbar-button"
+    aria-pressed={workspaceLayout.sidebar}
+    onclick={() => setPanel('sidebar', !workspaceLayout.sidebar)}>Sidebar</button
+  >
+  <button type="button" class="toolbar-button" onclick={onleave}>All projects</button>
+  <h1>{projectState.current?.name}</h1>
+
+  <div class="workspaces" role="group" aria-label="Workspace">
+    {#each workspaces as { mode, label } (mode)}
       <button
         type="button"
-        class="mode-btn"
-        class:active={workspaceMode === option.mode}
-        aria-pressed={workspaceMode === option.mode}
-        onclick={() => onworkspace(option.mode)}
+        class="toolbar-button"
+        aria-pressed={workspaceModeState.mode === mode}
+        onclick={() => setWorkspaceMode(mode)}>{label}</button
       >
-        {option.label}
-      </button>
     {/each}
   </div>
 
-  <div class="toolbar-actions">
+  <div class="end">
+    <span class="ai" class:connected={ai?.connected} title={ai?.error ?? aiLabel}>{aiLabel}</span>
     <button
       type="button"
-      class="toolbar-btn"
-      title="Save (Ctrl+S)"
-      onclick={onsave}
-      aria-label="Save">&#128190;</button
+      class="toolbar-button"
+      title="Ctrl+F"
+      disabled={!pages.ready || workspaceModeState.mode === 'graph'}
+      onclick={() => pageActions.openFind()}>Find</button
     >
-    <button type="button" class="toolbar-btn" title="Export PDF (Ctrl+Shift+E)" onclick={onexport}
-      >PDF</button
+    <Menu
+      label="Export"
+      items={[
+        { label: 'PDF', shortcut: 'Ctrl+Shift+E', action: () => onexport('pdf') },
+        { label: 'Final Draft (.fdx)', action: () => onexport('fdx') },
+        { label: 'Fountain (.fountain)', action: () => onexport('fountain') },
+      ]}
+    />
+    <Menu
+      label="View"
+      items={[
+        {
+          label: 'Focus on the page',
+          shortcut: 'Ctrl+Shift+F',
+          action: () => (workspaceLayout.focus = true),
+        },
+        {
+          label: workspaceLayout.timeline ? 'Hide timeline' : 'Show timeline',
+          action: () => setPanel('timeline', !workspaceLayout.timeline),
+        },
+        { label: 'Keyboard shortcuts', shortcut: 'F1', action: onshortcuts },
+      ]}
+    />
+    <button
+      type="button"
+      class="toolbar-button"
+      title="Ctrl+I"
+      aria-pressed={workspaceLayout.details}
+      onclick={() => setPanel('details', !workspaceLayout.details)}>Scene details</button
     >
   </div>
-</div>
+</header>
 
 <style>
   .toolbar {
     display: flex;
-    align-items: center;
-    gap: 2px;
-    justify-content: space-between;
-    padding: 2px 8px;
-    background: var(--color-bg-secondary);
-    border-bottom: 1px solid var(--color-border-subtle);
     flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--color-border-default);
+    background: var(--color-bg-secondary);
   }
 
-  .workspace-controls,
-  .toolbar-actions {
+  h1 {
+    margin: 0 12px 0 6px;
+    overflow: hidden;
+    font-size: 0.95rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .workspaces,
+  .end {
     display: flex;
     align-items: center;
     gap: 2px;
   }
 
-  .mode-btn,
-  .toolbar-btn {
-    background: none;
-    border: 1px solid transparent;
-    color: var(--color-text-secondary);
-    padding: 2px 6px;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.85rem;
-    line-height: 1;
+  .end {
+    margin-left: auto;
   }
 
-  .mode-btn.active {
-    background: var(--color-bg-surface);
-    border-color: var(--color-border-default);
+  .ai {
+    max-width: 220px;
+    margin-right: 8px;
+    overflow: hidden;
+    color: var(--color-text-muted);
+    font-size: 0.8rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ai.connected {
+    color: var(--color-ai);
+  }
+
+  .toolbar :global(.toolbar-button) {
+    padding: 4px 9px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  .toolbar :global(.toolbar-button:hover:not(:disabled)) {
+    background: var(--color-bg-elevated);
     color: var(--color-text-primary);
   }
 
-  .mode-btn:hover:not(:disabled),
-  .toolbar-btn:hover:not(:disabled) {
-    background: var(--color-bg-hover);
-    border-color: var(--color-border-subtle);
+  .toolbar :global(.toolbar-button[aria-pressed='true']) {
+    border-color: var(--color-border-default);
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
   }
 
-  .mode-btn:disabled,
-  .toolbar-btn:disabled {
-    opacity: 0.35;
+  .toolbar :global(.toolbar-button:disabled) {
+    color: var(--color-text-muted);
     cursor: default;
   }
 </style>

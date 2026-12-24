@@ -135,7 +135,7 @@ describe('timeline keyboard commands', () => {
     async (reset) => {
       editorState.selectedNodeId = 'node.scene.beach';
       editorState.selectedLevel = 'Scene';
-      let reject!: (error: Error) => void;
+      let reject: ((error: Error) => void) | undefined;
       invoke.mockImplementationOnce(
         () =>
           new Promise((_, fail) => {
@@ -143,8 +143,9 @@ describe('timeline keyboard commands', () => {
           }),
       );
       const request = runTimelineShortcut(deleteSelectedTimelineNodeFromKeyboard, 'Delete failed');
+      await vi.waitFor(() => expect(reject).toBeDefined());
       if (reset) resetEditorState();
-      reject(new Error('conflict'));
+      reject?.(new Error('conflict'));
       await request;
       if (reset) {
         expect(notify).not.toHaveBeenCalled();
@@ -160,7 +161,7 @@ describe('timeline keyboard commands', () => {
       editorState.selectedNodeId = 'node.scene.beach';
       editorState.selectedLevel = 'Scene';
       timelineState.playheadMs = 15_000;
-      let resolve!: (response: unknown) => void;
+      let resolve: ((response: unknown) => void) | undefined;
       invoke.mockImplementationOnce(
         () =>
           new Promise((done) => {
@@ -168,9 +169,10 @@ describe('timeline keyboard commands', () => {
           }),
       );
       const request = run();
+      await vi.waitFor(() => expect(resolve).toBeDefined());
       editorState.selectedNodeId = 'node.scene.other';
       editorState.selectedLevel = 'Beat';
-      resolve({ outcome: 'recorded', projection: emptyTimelineProjection });
+      resolve?.({ outcome: 'recorded', projection: emptyTimelineProjection });
       await request;
       expect(editorState.selectedNodeId).toBe('node.scene.other');
       expect(editorState.selectedLevel).toBe('Beat');
@@ -184,7 +186,7 @@ describe('timeline keyboard commands', () => {
       editorState.selectedNodeId = 'node.scene.beach';
       editorState.selectedLevel = 'Scene';
       timelineState.playheadMs = 15_000;
-      let resolve!: (response: unknown) => void;
+      let resolve: ((response: unknown) => void) | undefined;
       invoke.mockImplementationOnce(
         () =>
           new Promise((done) => {
@@ -192,12 +194,13 @@ describe('timeline keyboard commands', () => {
           }),
       );
       const request = run();
+      await vi.waitFor(() => expect(resolve).toBeDefined());
       resetEditorState();
       clearTimelineRenderProjection();
       clearSelectedNodeEditorProjection();
       editorState.selectedNodeId = 'node.scene.beach';
       editorState.selectedLevel = 'Scene';
-      resolve({ outcome: 'recorded', projection: emptyTimelineProjection });
+      resolve?.({ outcome: 'recorded', projection: emptyTimelineProjection });
       await request;
       expect(editorState.selectedNodeId).toBe('node.scene.beach');
       expect(editorState.selectedLevel).toBe('Scene');

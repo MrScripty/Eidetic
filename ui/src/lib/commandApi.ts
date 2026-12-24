@@ -25,6 +25,7 @@ import type {
 } from './affectTypes.js';
 import type {
   CommandEnvelope,
+  CommandId,
   ObjectFieldCommandResponse,
   ProjectionEnvelope,
   SetObjectFieldCommand,
@@ -43,11 +44,9 @@ import type {
 } from './propagationProposalTypes.js';
 import type {
   ScriptDocumentCommandResponse,
-  CreateScriptBlockCommand,
-  SetScriptBlockCommand,
-  EditScriptBlockCommand,
-  RemoveScriptBlockCommand,
+  ReviseSceneCommand,
   SetScriptLockCommand,
+  StartSceneCommand,
 } from './scriptTypes.js';
 import type {
   AcceptBibleReferenceProposalCommand,
@@ -402,18 +401,6 @@ export function acceptPropagationProposal(
   });
 }
 
-export function setScriptBlock(
-  payload: SetScriptBlockCommand,
-  commandId = createCommandId(),
-): Promise<ScriptDocumentCommandResponse> {
-  const command: CommandEnvelope<SetScriptBlockCommand> = {
-    id: commandId,
-    payload,
-  };
-
-  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block', { command });
-}
-
 export function setScriptLock(
   payload: SetScriptLockCommand,
   commandId = createCommandId(),
@@ -424,22 +411,6 @@ export function setScriptLock(
   };
 
   return invokeDesktop<ScriptDocumentCommandResponse>('command_script_lock', { command });
-}
-
-export function removeScriptBlock(
-  payload: RemoveScriptBlockCommand,
-  commandId = createCommandId(),
-): Promise<ScriptDocumentCommandResponse> {
-  const command: CommandEnvelope<RemoveScriptBlockCommand> = { id: commandId, payload };
-  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_remove', { command });
-}
-
-export function editScriptBlock(
-  payload: EditScriptBlockCommand,
-  commandId = createCommandId(),
-): Promise<ScriptDocumentCommandResponse> {
-  const command: CommandEnvelope<EditScriptBlockCommand> = { id: commandId, payload };
-  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_edit', { command });
 }
 
 export function createStoryArc(
@@ -478,19 +449,29 @@ export function deleteStoryArc(
   return invokeDesktop<StoryArcCommandResponse>('command_story_delete', { command });
 }
 
-export function createScriptBlock(
-  payload: CreateScriptBlockCommand,
-  commandId = createCommandId(),
-): Promise<ScriptDocumentCommandResponse> {
-  const command: CommandEnvelope<CreateScriptBlockCommand> = { id: commandId, payload };
-  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_create', { command });
-}
-
 export function requestScriptFactProposal(
   payload: import('./scriptFactTypes.js').RequestScriptFactProposalCommand,
   commandId?: string,
 ): Promise<PropagationProposalCommandResponse> {
   return invokeDesktop<PropagationProposalCommandResponse>('command_script_fact_proposal_analyze', {
     command: { id: commandId ?? createCommandId(), payload },
+  });
+}
+
+export function reviseScene(
+  payload: ReviseSceneCommand,
+  commandId: CommandId,
+): Promise<ScriptDocumentCommandResponse> {
+  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_scene_revise', {
+    command: { id: commandId, payload },
+  });
+}
+
+export function startScene(
+  payload: StartSceneCommand,
+  commandId: CommandId,
+): Promise<ScriptDocumentCommandResponse> {
+  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_scene_start', {
+    command: { id: commandId, payload },
   });
 }

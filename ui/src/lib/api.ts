@@ -2,6 +2,7 @@ import type { AiConfig, AiStatus, ModelListResponse } from './aiTypes.js';
 import type { ChildPlan } from './childPlanningTypes.js';
 import { invokeDesktop } from './desktopTransport.js';
 import type { Project, ReferenceDocument, ReferenceType } from './projectTypes.js';
+import type { ScriptBlockKind, ScriptElement, ScriptLayout } from './scriptTypes.js';
 
 // --- Project ---
 
@@ -118,9 +119,31 @@ export function listModels(params?: {
 
 // --- Export ---
 
-export async function exportPdf(): Promise<Blob> {
-  const bytes = await invokeDesktop<number[]>('export_pdf');
-  return new Blob([Uint8Array.from(bytes)], { type: 'application/pdf' });
+export type ExportFormat = 'pdf' | 'fdx' | 'fountain';
+
+export function exportScript(format: ExportFormat): Promise<{ path: string }> {
+  return invokeDesktop<{ path: string }>('script_export', { format });
+}
+
+/** Read a screenplay file into a new project, which becomes the open one. */
+export function importScript(
+  fileName: string,
+  text: string,
+): Promise<{ project: Project; notices: string[] }> {
+  return invokeDesktop('script_import', { request: { file_name: fileName, text } });
+}
+
+// --- Screenplay pages ---
+
+export function layoutScript(elements: ScriptElement[]): Promise<ScriptLayout> {
+  return invokeDesktop<ScriptLayout>('script_layout', { elements });
+}
+
+/** Find the screenplay elements inside each passage of text. */
+export function readScriptBlocks(
+  blocks: { kind: ScriptBlockKind; text: string; generated: boolean }[],
+): Promise<ScriptElement[][]> {
+  return invokeDesktop<ScriptElement[][]>('script_read_blocks', { blocks });
 }
 
 // --- Persistence ---

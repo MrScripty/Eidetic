@@ -324,7 +324,28 @@ fn load_script_document_projection_at_path(
     script_store::create_schema(&conn).map_err(map_history_error)?;
     script_store::load_document_projection_envelope(&conn, &document_id)
         .map_err(map_history_error)?
-        .ok_or_else(|| BackendError::not_found("script document not found"))
+        .map_or_else(|| empty_script_document(&conn, document_id), Ok)
+}
+
+/// A project nobody has written in yet has an empty script, which is not a
+/// failure. Its document is created by the first save.
+fn empty_script_document(
+    conn: &rusqlite::Connection,
+    document_id: ScriptDocumentId,
+) -> Result<ProjectionEnvelope<ScriptDocumentProjection>, BackendError> {
+    let title = conn
+        .query_row("SELECT name FROM project WHERE id = 1", [], |row| {
+            row.get(0)
+        })
+        .map_err(|error| BackendError::internal(error.to_string()))?;
+    Ok(ProjectionEnvelope::initial(ScriptDocumentProjection {
+        document: eidetic_core::contracts::ScriptDocument {
+            id: document_id,
+            title,
+            sort_order: 0,
+        },
+        segments: Vec::new(),
+    }))
 }
 
 fn load_story_arc_list_projection_at_path(

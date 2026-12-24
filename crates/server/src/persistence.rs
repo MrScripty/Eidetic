@@ -31,10 +31,39 @@ pub fn default_project_dir() -> PathBuf {
         .join("projects")
 }
 
+/// Reserve a new folder for a project. Creating the folder is the reservation,
+/// so two projects with the same name can never share a database.
+pub(crate) fn claim_project_path(name: &str) -> std::io::Result<PathBuf> {
+    claim_project_path_in(&default_project_dir(), name)
+}
+
+fn claim_project_path_in(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(root)?;
+    let folder = project_folder(name);
+    for copy in 1u32.. {
+        let directory = root.join(if copy == 1 {
+            folder.clone()
+        } else {
+            format!("{folder}_{copy}")
+        });
+        match std::fs::create_dir(&directory) {
+            Ok(()) => return Ok(directory.join("project.db")),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::other("no unused project folder"))
+}
+
 /// Generate a save path for a project based on its name.
 pub fn project_save_path(name: &str) -> PathBuf {
-    let sanitized: String = name
-        .chars()
+    default_project_dir()
+        .join(project_folder(name))
+        .join("project.db")
+}
+
+fn project_folder(name: &str) -> String {
+    name.chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' {
                 c
@@ -42,8 +71,7 @@ pub fn project_save_path(name: &str) -> PathBuf {
                 '_'
             }
         })
-        .collect();
-    default_project_dir().join(sanitized).join("project.db")
+        .collect()
 }
 
 // ─── Schema ────────────────────────────────────────────────────────
@@ -858,6 +886,16 @@ fn read_reference_documents(conn: &Connection) -> Result<Vec<ReferenceDocument>,
 
 // ─── List Projects ─────────────────────────────────────────────────
 
+/// The title the writer gave the project. Its folder name is a file-safe copy.
+fn saved_project_name(path: &Path) -> Option<String> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = Connection::open_with_flags(path, flags).ok()?;
+    conn.query_row("SELECT name FROM project WHERE id = 1", [], |row| {
+        row.get(0)
+    })
+    .ok()
+}
+
 /// List saved projects under a base directory.
 pub async fn list_projects(base_dir: &Path) -> Vec<ProjectEntry> {
     let mut entries = Vec::new();
@@ -885,11 +923,12 @@ pub async fn list_projects(base_dir: &Path) -> Vec<ProjectEntry> {
             })
             .unwrap_or_default();
 
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
+        let name = saved_project_name(&project_file).unwrap_or_else(|| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string()
+        });
 
         entries.push(ProjectEntry {
             name,
@@ -929,6 +968,16 @@ mod tests {
         let entries = super::list_projects(&root).await;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].modified, "1700000000");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn projects_with_the_same_name_never_share_a_database() {
+        let root = std::env::temp_dir().join(format!("eidetic-claim-{}", Uuid::new_v4()));
+        let first = super::claim_project_path_in(&root, "Low Tide").unwrap();
+        let second = super::claim_project_path_in(&root, "Low Tide").unwrap();
+        assert_eq!(first, root.join("Low_Tide").join("project.db"));
+        assert_eq!(second, root.join("Low_Tide_2").join("project.db"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

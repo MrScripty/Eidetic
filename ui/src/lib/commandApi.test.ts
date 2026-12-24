@@ -4,7 +4,8 @@ import {
   acceptAffectProposal,
   applyTimelineChildren,
   createAffectProposal,
-  createScriptBlock,
+  reviseScene,
+  startScene,
   createBibleGraphNode,
   createConnectedBibleGraphNode,
   deleteBibleGraphEdge,
@@ -1336,35 +1337,28 @@ describe('command api helpers', () => {
   });
 });
 
-it('sends a manual screenplay edit through the registered desktop command', async () => {
-  const invoke = vi.fn().mockResolvedValue({ outcome: 'recorded' });
-  vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
-  const { editScriptBlock } = await import('./commandApi.js');
-  const payload = {
-    document_id: 'script.document.main',
-    block_id: 'block.first',
-    expected_revision_event_id: 'event.first',
-    text: 'Exact author text\n',
-  };
-  await editScriptBlock(payload, 'manual-command');
-  expect(invoke).toHaveBeenCalledWith('command_script_block_edit', {
-    command: { id: 'manual-command', payload },
-  });
-});
-
-it('sends a captured timeline context and exact authored text without frontend block IDs', async () => {
+it('sends every line of a scene, and a new scene with its source, as desktop commands', async () => {
   const invoke = vi.fn().mockResolvedValue({ outcome: 'recorded', projection: { version: 1 } });
   vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
-  const payload = {
+  const revise = {
     document_id: 'script.document.main',
-    source_node_id: 'scene.id',
-    expected_start_ms: 1000,
-    expected_end_ms: 2000,
-    block_kind: 'action' as const,
-    text: '  INT. CAFE — 雨\n\n',
+    source_node_id: 'scene.one',
+    expected_blocks: [{ block_id: 'block.first', revision_event_id: 'event.first' }],
+    blocks: [
+      { block_id: 'block.first', block_kind: 'action' as const, text: 'Exact author text — 雨\n' },
+      { block_kind: 'dialogue' as const, text: 'New line' },
+    ],
   };
-  await createScriptBlock(payload, 'authoring-request');
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('command_script_block_create', {
-    command: { id: 'authoring-request', payload },
-  });
+  const start = {
+    ...revise,
+    new_node_id: 'scene.two',
+    new_node_name: 'INT. CAFE - DAY',
+    new_blocks: [{ block_kind: 'scene_heading' as const, text: 'INT. CAFE - DAY' }],
+  };
+  await reviseScene(revise, 'revise-command');
+  await startScene(start, 'start-command');
+  expect(invoke.mock.calls).toEqual([
+    ['command_script_scene_revise', { command: { id: 'revise-command', payload: revise } }],
+    ['command_script_scene_start', { command: { id: 'start-command', payload: start } }],
+  ]);
 });

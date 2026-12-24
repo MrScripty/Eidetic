@@ -1,41 +1,23 @@
 # ui/src/lib/components/editor
 
 ## Purpose
-This directory contains the main beat and script viewing workflow, including AI generation context and projection-backed script display.
+This directory contains the scene details panel: the note a clip carries, writing the rest with AI, planning, placement, and the review of text whose sources changed. The screenplay itself is written in `../pages`.
 
 ## Contents
 | File/Folder | Description |
 |-------------|-------------|
 | `createSelectedTimelineChild.ts` | Existing canonical create-child command and guarded selection after acknowledgement. |
 | `createSelectedTimelineChild.svelte.test.ts` | Delayed selection, same-ID session reset and unmounted editor acknowledgement regressions. |
-| `BeatEditor.svelte` | Primary node editing surface for notes, generation, and context panels. |
+| `SceneDetails.svelte` | The panel beside the page: the selected clip, then its review and facts. |
+| `SceneGeneration.svelte` | The one button that asks the AI to write, what it keeps, and why a generation was refused. |
+| `BeatEditor.svelte` | The selected clip: note, generation, planning, neighbours, name and timing. |
 | `contextRequestLifecycle.ts` | Exact committed Notes/node/script-revision cache identity, loading cleanup and stale-response guards. |
 | `contextRequestLifecycle.test.ts` | Exact Notes edits, Notes ABA, manual Refresh interleavings, read failures and empty/selection invalidation. |
 | `BeatChildContext.svelte` | Context panel for child nodes, including parent, siblings, and adjacent parent-level nodes. |
-| `BeatEditorHeader.svelte` | Header controls for lock state and AI generation. |
-| `BeatNotesPanel.svelte` | Notes editor, generation status, and prompt preview container. |
+| `BeatEditorHeader.svelte` | Clip name, whose words it holds, lock and add-child controls. |
 | `BeatPlanningActions.svelte` | Parent-node child-planning action controls. |
 | `AiPromptPreview.svelte` | Raw AI prompt context preview. |
-| `ScriptPanel.svelte` | Script surfaces with canonical source links, same-node placement refresh and explicit failed-read recovery. |
-| `scriptCreationSource.ts` | Creation-source range agreement and bounded selected-projection refresh after retiming. |
-| `scriptCreationSource.svelte.test.ts` | Actual frontend range command, same-node placement retry, delayed reads/resize, version/error and clear guards with invoke/SSR fixtures. |
-| `ScriptSegmentSource.svelte` | Canonical source clip name/range, explicit Go to clip, read failure and missing/standalone states. |
-| `scriptSourceNavigation.ts` | Read-only source lookup and transient selection/scroll bridge using existing projection request guards. |
-| `scriptSourceNavigation.svelte.test.ts` | Actual source lookup/range command/navigation functions, exact draft preservation, missing/read/race/clear and SSR fixtures. |
-| `ScriptBlockComposer.svelte` | Selected-context first-block and append writing surface. |
-| `scriptBlockCreationDraft.svelte.ts` | Transient captured-context draft, retry identity and explicit placement refresh controller. |
-| `ScriptBlockComposer.ssr.test.ts` | Rendering and authoring discoverability fixtures. |
-| `scriptBlockCreationDraft.svelte.test.ts` | Refused/ambiguous save, exact text and captured-context frontend fixtures. |
-| `scriptBlockCreationRetry.svelte.test.ts` | Lost acknowledgement, exact retry, guarded discard/retarget and definite native placement refusal through actual frontend command/store functions with an invoke fixture. |
-| `ScriptBlockComposer.retry.ssr.test.ts` | Uncertain-save read-only controls, exact retry action and definite-refusal recovery rendering fixtures. |
-| `ScriptMissingDraft.svelte`, `scriptMissingDraft.ts` | Visible missing-block drafts, exact original retry and explicit copy into the existing selected-clip composer. |
-| `scriptMissingDraft.svelte.test.ts` | Removal rendering, independent drafts, read failure/return, guarded copy, cancel and immutable retry. |
-| `ScriptBlockEditor.svelte` | Session-owned per-block edit/save/cancel surface with exact uncertain retry and explicit reload. |
-| `scriptBlockEditDraft.svelte.ts` | Captured draft, immutable pending edit, read comparison and explicit continuation from that version. |
 | `ScriptBlockTypeEvidence.svelte` | Original/current owned screenplay type and exact consumed text in targeted review. |
-| `scriptBlockTypeEdit.svelte.test.ts`, `scriptBlockTypeEdit.client.test.ts` | Type-only editing, session/retry/comparison and real browser rune proxy fixtures. |
-| `scriptBlockEditComparison.svelte.test.ts` | Exact draft/current-text comparison, explicit version continuation, stale/ABA/read failures, navigation, immutable retry and retired-session fixtures. |
-| `scriptBlockEditLifetime.ssr.test.ts` | Fresh workspace consumers, independent Unicode drafts, delayed acknowledgement, exact command replay, refusal/reload and retired-session fixture regressions. |
 | `ScriptImpactNotice.svelte` | Read-only Needs review notice with changed/deleted input explanations and historical excerpts. |
 | `ScriptImpactReview.svelte` | Targeted provider preview and existing propagation proposal text review with explicit accept/reject actions. |
 | `ScriptTimelineNotesEvidence.svelte` | Exact original/current selected clip Notes and owned revision disclosure in targeted review. |
@@ -47,7 +29,6 @@ This directory contains the main beat and script viewing workflow, including AI 
 | `scriptRecallSelection.test.ts`, `scriptRecallDraft.client.test.ts` | Selector validation, exact copied custody, target/session retirement and actual browser rune proxy coverage. |
 | `ScriptRecallFacts.ssr.test.ts`, `scriptRecallPreview.svelte.test.ts` | Unsupported-evidence rendering and actual command/store draft/pending preservation with labelled fixture data. |
 | `scriptImpactNotice.ts` | Human-readable labels for the typed input review causes. |
-| `ScriptView.svelte` | Read-only screenplay rendering. |
 | `ChildPlanReview.svelte` | Explicit timeline-plan preview, proposed outlines and exact saved screenplay/Bible evidence. |
 | `ChildPlanBibleEvidence.svelte` | Historical consumed Bible fields/revisions, node names, effective timed facts, unresolved identities and untimed graph connections; no current-state fetch. |
 | `ChildPlanBibleEvidence.ssr.test.ts` | Original receipt rendering, safe values, absent/empty evidence, timed unknowns and typed graph/fact provenance. |
@@ -69,7 +50,7 @@ The app needs focused editing surfaces where timeline selection, AI generation, 
 - Keyboard and accessibility behavior must remain intact across split points.
 
 ## Decision
-Keep `BeatEditor.svelte` as the orchestration entrypoint and split header, context, planning actions, notes, and prompt preview into focused components. Remove unused legacy planning components once durable backend child plans own planning state.
+Keep the panel closed until the writer asks for it, with the note and the generate button first and everything else behind headings. Keep `BeatEditor.svelte` as the orchestration entrypoint and split header, context, planning actions, notes, and prompt preview into focused components. Remove unused legacy planning components once durable backend child plans own planning state.
 
 ## Alternatives Rejected
 - Splitting the editor during the standards pass: rejected because behavior correctness and accessibility fixes had higher priority.
@@ -87,70 +68,26 @@ or batch action receives recall automatically. Existing saved-text, per-block
 draft, proposal and acceptance owners remain authoritative.
 
 
-- Plan actions are available on selected clips with a child level. Generation presents the durable pending plan without applying it. Only Accept timeline plan calls the existing validated children command; saved screenplay and author drafts are untouched. Refused plans retain their preview and error. Review saved timeline plans reads the existing child-plan projection, lists every pending plan for the selected clip, and reopens only the plan the writer chooses. Applied/rejected plans are excluded. Recovery never generates or applies material, infers a newest plan from timestamps, or replaces an active preview or uncertain acceptance. Retired selection/session/read continuations cannot repopulate the review surface. Project-switch recovery remains deferred.
+- Plan actions are available on selected clips with a child level. Generation presents the durable pending plan without applying it. Only Accept timeline plan calls the existing validated children command; saved screenplay and author drafts are untouched. Refused plans retain their preview and error. Saved plans reads the existing child-plan projection, lists every pending plan for the selected clip, and reopens only the plan the writer chooses. Applied/rejected plans are excluded. Recovery never generates or applies material, infers a newest plan from timestamps, or replaces an active preview or uncertain acceptance. Retired selection/session/read continuations cannot repopulate the review surface. Project-switch recovery remains deferred.
 
 - Screenplay context changes use the existing Needs review and targeted proposal
   controls. What changed identifies scenes entering/leaving the captured window;
   the saved block and any active manual draft stay under existing save/accept
   guards. A context cause does not authorize automatic replacement.
-- Comparing saved text reads its exact text/version without changing draft text,
-  base revision or canon. Explicit continuation uses the private read snapshot
-  only when the current block still has that revision. Changed/ABA revisions
-  require another comparison; backend expected-revision and lock validation
-  remains authoritative when Save is later requested. Ambiguous saves disable
-  comparison/continuation until exact retry is reconciled. Comparison snapshots
-  and exact drafts survive normal workspace navigation; read failures retain
-  drafts without admitting unread revisions.
-- Timeline range changes refresh the selected-node projection even when its ID
-  stays the same. Creation/recovery consumes a source only when its range agrees
-  with the canonical timeline clip. A late pre-move read or second resize cannot
-  expose stale recovery times; existing request/version guards retain ownership.
-  Read completion is untracked by the range effect to avoid self-retrying loops.
-  Returning to a cached matching placement while a retime read is pending still
-  supersedes that request; a delayed intermediate placement cannot replace the
-  returned placement. Failed reads and stale placements retain the draft and
-  expose explicit Refresh selected clip, including when an older response is
-  rejected after clearing a read error. The button is disabled while a read is
-  pending and disappears once the selected source agrees with the timeline.
-- Source links display current canonical timeline names/ranges and recheck clip
-  availability at activation. Go to clip changes only transient selection and
-  scroll, then reads its focused projection. It preserves exact editing/creation
-  drafts, their captured revisions and uncertain payload/IDs. Missing sources
-  and standalone screenplay remain explicit; navigation errors expose retry.
-  Existing request/clear guards prevent a late read from replacing a later
-  selection or a cleared session. No fictional-time mapping or durable write is
-  inferred from a source link.
-- Existing-block edits survive Script/Graph/Split navigation with exact text and
-  their captured block revision. Canonical updates and selection changes never
-  reset a live draft. Uncertain saves expose Retry same save and disable editing,
-  cancel and reload until reconciliation or a known definite native refusal.
-  Reload failures keep the draft; successful explicit reload discards it.
-- Script exposes Write screenplay even before a document exists. The session-owned
-  composer draft captures its selected clip and document when writing begins, preserves
-  exact refused drafts, and never retargets them on selection change. A placement
-  refresh requires an explicit action for the original clip.
-- The composer consumes the project-session creation draft. Script view removal
-  and replacement retain an uncertain save's exact submitted payload and command
-  ID; project activation resets its owner. Exact retry reconciles that request; editing text/kind, discard,
-  restart and placement refresh remain disabled until acknowledgement or the
-  known native placement-changed refusal. Mutable draft fields never replace the
-  submission during retry. Native `bad_request` provenance and the exact known
-  pre-recording message are required for placement recovery; lookalike text,
-  internal errors and untyped failures remain uncertain.
-- Block creation and existing-block editing share canonical projection updates.
 - Review targets the block identified by the generation impact. Display current
   and exact proposed text; accept/reject explicitly and refresh the canonical
-  script projection afterward. Manual editor drafts remain session-owned and intact.
+  script projection afterward. Unsaved page text belongs to `$lib/pages` and is untouched.
   A refusal keeps the proposal available for rejection or a fresh preview.
 - Timeline selection remains the single source of truth for the active editor node.
 - AI generation state remains transient frontend state; durable script text is read from script document projections.
 - Needs review is supplied by the backend projection and rendered alongside
   authored text. It provides no automatic edit, proposal acceptance or dismissal
   command. Deleted-source excerpts retain consumed evidence for human review.
-- Manual screenplay drafts remain local until canonical save succeeds. Refused
-  edits retain the draft and expose explicit discard/reload. Script revision
-  invalidation refreshes prompt preview; earlier preview responses cannot replace
-  a newer request for the same selected node.
+- A generation saves the page first. A refusal saves nothing, and the panel shows
+  the backend's message with "Generate again".
+- The note is saved when its field loses focus, through the existing exact draft
+  owner. Its status line is always present, so saving never moves the controls
+  below it. Conflicts, unknown results and locks each say what to do.
 - Clearing notes or selection invalidates the pending context request and clears
   loading immediately. Older successes, failures and finally callbacks cannot
   restore stale context or clear the loading state of a newer request.
@@ -259,22 +196,9 @@ and context membership. Preview, rejection, acceptance and manual draft ownershi
 retain the existing controllers; displaying evidence never writes saved text.
 
 
-Saved screenplay blocks expose Remove block, followed by exact-text confirmation and Remove saved block. Editing drafts cannot enter removal; locked blocks disable the entry point. Unknown acknowledgements retain Retry same removal and disable cancellation, including after a canonical refresh removes the block. Other saved screenplay stays unchanged until the existing downstream review and explicit acceptance workflow.
-
 `TimelineTitleEditor` provides ordinary canonical title saving. Its editor-session
 owner preserves drafts through navigation and retries immutable uncertain writes.
 
 `ScriptTimelineTitleEvidence` shows original/current changed consumed names or
 owned removal. Unchanged supplied titles remain bound to the proposal. Existing
 Preview update and Accept update remain separate replacement actions.
-
-Missing saved blocks do not hide their session-owned manual drafts or uncertain
-original saves. ScriptMissingDraft labels absence from the current view without
-asserting deletion after failed reads. It preserves original block/revision
-identity and offers existing read/retry guards. Explicit copy captures exact text
-and authored draft kind into the idle existing composer for the visibly selected clip;
-it neither restores the old block nor discards the source draft. A busy/uncertain
-source or active composer refuses copy. Cancel of the copy leaves the source
-intact. Only ordinary Save creates new canonical UserEdited material, using the
-existing downstream review and explicit acceptance workflow. Same-ID return
-reattaches the same edit owner and original revision.

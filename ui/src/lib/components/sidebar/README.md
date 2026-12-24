@@ -30,6 +30,8 @@ Group all sidebar-facing panels here and track the larger configuration/detail p
 - Sidebar panels remain downstream of shared store state and API actions.
 - Story metadata editing and backend configuration stay distinct subareas.
 
+- The Scenes tab comes from `../pages/SceneList.svelte` and is the default.
+
 ## Revisit Triggers
 - A sidebar panel adds a second configuration workflow to `AiConfigPanel.svelte`.
 - Sidebar tabs become numerous enough to justify another nesting layer.

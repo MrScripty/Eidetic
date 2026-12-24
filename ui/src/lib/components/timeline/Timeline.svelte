@@ -12,20 +12,15 @@
     zoomToFit,
     zoomTo,
   } from '$lib/stores/timeline.svelte.js';
-  import { editorState } from '$lib/stores/editor.svelte.js';
   import { registerShortcut } from '$lib/stores/shortcuts.svelte.js';
   import { TIMELINE, timelineTrackRowsHeightPx } from '$lib/timelineTypes.js';
   import type { StoryLevel } from '$lib/timelineTypes.js';
   import type { TimelineRenderGap } from '$lib/timelineRenderTypes.js';
   import {
     applyCreateTimelineRelationshipCommand,
-    applyTimelineNodeRangeCommand,
     getCachedTimelineRenderModel,
   } from '$lib/stores/timelineRenderProjection.svelte.js';
-  import {
-    findTimelineRenderClipByNodeId,
-    visibleTimelineRenderTracks,
-  } from '$lib/timelineRenderModel.js';
+  import { visibleTimelineRenderTracks } from '$lib/timelineRenderModel.js';
 
   let scrollbarEl: HTMLDivElement | undefined = $state();
   let contentScrollEl: HTMLDivElement | undefined = $state();
@@ -38,9 +33,15 @@
 
   // Auto zoom-to-fit when timeline projection first loads and viewport is measured.
   $effect(() => {
-    if (!hasAutoFit && renderModel && timelineState.viewportWidth > 0) {
+    if (!renderModel) return;
+    timelineState.durationMs = renderModel.duration_ms;
+    if (!hasAutoFit && timelineState.viewportWidth > 0 && contentScrollEl) {
       hasAutoFit = true;
       zoomToFit();
+      // Scenes are what the writer works on, so a short panel opens on them.
+      const scenes = renderTracks.findIndex((track) => track.level === 'Scene');
+      const bottom = TIMELINE.RELATIONSHIP_HEIGHT_PX + (scenes + 1) * TIMELINE.TRACK_ROW_HEIGHT_PX;
+      contentScrollEl.scrollTop = Math.max(0, bottom - contentScrollEl.clientHeight);
     }
   });
 
@@ -111,64 +112,9 @@
           timelineState.snapping = !timelineState.snapping;
         },
       }),
-      registerShortcut({
-        key: 'ArrowLeft',
-        alt: true,
-        description: 'Nudge selected timeline node left',
-        skipInInput: true,
-        action: () => {
-          void nudgeSelectedNode(-1_000);
-        },
-      }),
-      registerShortcut({
-        key: 'ArrowRight',
-        alt: true,
-        description: 'Nudge selected timeline node right',
-        skipInInput: true,
-        action: () => {
-          void nudgeSelectedNode(1_000);
-        },
-      }),
-      registerShortcut({
-        key: 'ArrowLeft',
-        alt: true,
-        shift: true,
-        description: 'Nudge selected timeline node left by five seconds',
-        skipInInput: true,
-        action: () => {
-          void nudgeSelectedNode(-5_000);
-        },
-      }),
-      registerShortcut({
-        key: 'ArrowRight',
-        alt: true,
-        shift: true,
-        description: 'Nudge selected timeline node right by five seconds',
-        skipInInput: true,
-        action: () => {
-          void nudgeSelectedNode(5_000);
-        },
-      }),
     ];
     return () => unsubs.forEach((fn) => fn());
   });
-
-  async function nudgeSelectedNode(deltaMs: number) {
-    if (!renderModel || !editorState.selectedNodeId) return;
-    const clip = findTimelineRenderClipByNodeId(renderModel, editorState.selectedNodeId);
-    if (!clip) return;
-
-    const duration = clip.end_ms - clip.start_ms;
-    const startMs = Math.max(0, Math.min(TIMELINE.DURATION_MS - duration, clip.start_ms + deltaMs));
-    const endMs = startMs + duration;
-    if (startMs === clip.start_ms && endMs === clip.end_ms) return;
-
-    await applyTimelineNodeRangeCommand({
-      node_id: clip.node_id,
-      start_ms: startMs,
-      end_ms: endMs,
-    }).catch(() => {});
-  }
 
   function handleConnectStart(nodeId: string, x: number, y: number) {
     connectionDrag.active = true;
@@ -227,7 +173,7 @@
 
       <div class="time-ruler-column" bind:clientWidth={timelineState.viewportWidth}>
         <TimeRuler
-          durationMs={TIMELINE.DURATION_MS}
+          durationMs={timelineState.durationMs}
           width={totalWidth()}
           offsetX={timelineState.scrollX}
         />

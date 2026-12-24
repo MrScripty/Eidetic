@@ -67,6 +67,7 @@ pub(crate) fn record_delete_timeline_node_history(
         revisions.push(deleted_relationship_revision(relationship, event.id)?);
     }
 
+    crate::script_store::create_schema(conn)?;
     Ok(history_store::record_change_with(
         conn,
         command,
@@ -78,6 +79,12 @@ pub(crate) fn record_delete_timeline_node_history(
             timeline_relationship_store::delete_relationships_in_transaction(
                 tx,
                 &removed_relationship_ids,
+            )?;
+            crate::timeline_script_placement::remove_in_transaction(
+                tx,
+                &removed_node_ids,
+                event.id,
+                revisions.len(),
             )?;
             timeline_node_store::delete_nodes_in_transaction(tx, &removed_node_ids)?;
             timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes)?;

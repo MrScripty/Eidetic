@@ -13,5 +13,6 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
 futures = { workspace = true }
+roxmltree = { workspace = true }
 
 [dev-dependencies]

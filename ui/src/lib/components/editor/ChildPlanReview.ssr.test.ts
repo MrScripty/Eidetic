@@ -96,7 +96,7 @@ it('lists saved proposals as explicit review choices without an acceptance butto
       onclose() {},
     },
   });
-  expect(body).toContain('Review saved timeline plans');
+  expect(body).toMatch(/>\s*Saved plans<\/button/);
   expect(body).toContain('aria-label="Saved timeline plans"');
   expect(body).toContain('&lt;Midnight>');
   expect(body).toContain('Morning');
@@ -119,7 +119,7 @@ it('renders empty/read-error recovery and disabled loading state without a propo
     },
   });
   expect(body).toContain('No pending timeline plans for this clip.');
-  expect(body).toContain('Review saved timeline plans');
+  expect(body).toMatch(/>\s*Saved plans<\/button/);
   expect(body).toContain('role="alert"');
   const loading = render(ChildPlanReview, {
     props: {
@@ -133,5 +133,5 @@ it('renders empty/read-error recovery and disabled loading state without a propo
       onclose() {},
     },
   }).body;
-  expect(loading).toMatch(/disabled(?:="")?[^>]*>\s*Loading saved timeline plans…/);
+  expect(loading).toMatch(/disabled(?:="")?[^>]*>\s*Loading saved plans/);
 });

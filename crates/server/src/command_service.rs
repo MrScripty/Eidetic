@@ -55,8 +55,8 @@ pub struct ObjectFieldCommandResponse {
 
 #[derive(Debug, Serialize)]
 pub struct ScriptDocumentCommandResponse {
-    outcome: RecordChangeOutcome,
-    projection: ProjectionEnvelope<ScriptDocumentProjection>,
+    pub(crate) outcome: RecordChangeOutcome,
+    pub(crate) projection: ProjectionEnvelope<ScriptDocumentProjection>,
 }
 
 #[derive(Debug, Serialize)]
@@ -457,7 +457,7 @@ fn map_object_field_error(error: ObjectFieldCommandError) -> BackendError {
     }
 }
 
-fn map_script_document_error(error: ScriptDocumentCommandError) -> BackendError {
+pub(crate) fn map_script_document_error(error: ScriptDocumentCommandError) -> BackendError {
     match error {
         ScriptDocumentCommandError::InvalidCommand(message) => BackendError::bad_request(message),
         ScriptDocumentCommandError::Store(error) => map_history_error(error),

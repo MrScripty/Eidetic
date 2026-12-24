@@ -31,8 +31,7 @@ function lifecycle(): ProjectSessionLifecycle & {
     calls,
     clearProjectionRefreshQueue: vi.fn(() => calls.push('clear-queue')),
     resetEditorState: vi.fn(() => calls.push('reset-editor')),
-    resetScriptBlockCreationDraft: vi.fn(() => calls.push('reset-script-draft')),
-    resetScriptBlockEditDrafts: vi.fn(() => calls.push('reset-script-edits')),
+    closePages: vi.fn(() => calls.push('close-pages')),
     clearBibleSelection: vi.fn(() => calls.push('clear-bible-selection')),
     clearProjectionCaches: vi.fn(() => calls.push('clear-projection-caches')),
     setActiveProject: vi.fn(() => calls.push('set-project')),
@@ -51,8 +50,7 @@ describe('project session activation', () => {
 
     expect(deps.clearProjectionRefreshQueue).toHaveBeenCalledWith();
     expect(deps.resetEditorState).toHaveBeenCalledWith();
-    expect(deps.resetScriptBlockCreationDraft).toHaveBeenCalledWith();
-    expect(deps.resetScriptBlockEditDrafts).toHaveBeenCalledWith();
+    expect(deps.closePages).toHaveBeenCalledWith();
     expect(deps.clearBibleSelection).toHaveBeenCalledWith();
     expect(deps.clearProjectionCaches).toHaveBeenCalledWith();
     expect(deps.setActiveProject).toHaveBeenCalledWith(nextProject);
@@ -60,8 +58,7 @@ describe('project session activation', () => {
     expect(deps.calls).toEqual([
       'clear-queue',
       'reset-editor',
-      'reset-script-draft',
-      'reset-script-edits',
+      'close-pages',
       'clear-bible-selection',
       'clear-projection-caches',
       'set-project',

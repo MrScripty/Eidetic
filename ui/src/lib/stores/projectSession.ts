@@ -25,8 +25,7 @@ import {
   refreshChangeReviewProjection,
 } from './changeReviewProjection.svelte.js';
 import { resetEditorState } from './editor.svelte.js';
-import { resetSessionScriptBlockEditDrafts } from './scriptBlockEditSession.svelte.js';
-import { resetSessionScriptBlockCreationDraft } from './scriptBlockCreationSession.svelte.js';
+import { closePages } from '$lib/pages/pageSession.svelte.js';
 import { clearProjectionRefreshQueue } from './projectionRefreshQueue.js';
 import {
   clearPropagationProposalListProjection,
@@ -51,8 +50,7 @@ import { clearBibleRecall } from './bibleRecallProjection.svelte.js';
 export interface ProjectSessionLifecycle {
   clearProjectionRefreshQueue: () => void;
   resetEditorState: () => void;
-  resetScriptBlockCreationDraft: () => void;
-  resetScriptBlockEditDrafts: () => void;
+  closePages: () => void;
   clearBibleSelection: () => void;
   clearProjectionCaches: () => void;
   setActiveProject: (project: Project) => void;
@@ -64,8 +62,7 @@ const mainScriptDocumentKey = { document_id: MAIN_SCRIPT_DOCUMENT_ID };
 const defaultProjectSessionLifecycle: ProjectSessionLifecycle = {
   clearProjectionRefreshQueue,
   resetEditorState,
-  resetScriptBlockCreationDraft: resetSessionScriptBlockCreationDraft,
-  resetScriptBlockEditDrafts: resetSessionScriptBlockEditDrafts,
+  closePages,
   clearBibleSelection: () => selectBibleGraphNode(null),
   clearProjectionCaches() {
     clearBibleRecall();
@@ -100,16 +97,27 @@ const defaultProjectSessionLifecycle: ProjectSessionLifecycle = {
   },
 };
 
+function endSession(lifecycle: ProjectSessionLifecycle): void {
+  lifecycle.clearProjectionRefreshQueue();
+  lifecycle.resetEditorState();
+  lifecycle.closePages();
+  lifecycle.clearBibleSelection();
+  lifecycle.clearProjectionCaches();
+}
+
 export async function activateProjectSession(
   project: Project,
   lifecycle: ProjectSessionLifecycle = defaultProjectSessionLifecycle,
 ): Promise<void> {
-  lifecycle.clearProjectionRefreshQueue();
-  lifecycle.resetEditorState();
-  lifecycle.resetScriptBlockCreationDraft();
-  lifecycle.resetScriptBlockEditDrafts();
-  lifecycle.clearBibleSelection();
-  lifecycle.clearProjectionCaches();
+  endSession(lifecycle);
   lifecycle.setActiveProject(project);
   await lifecycle.refreshProjections();
+}
+
+/** Return to the start screen. Save the pages before calling this. */
+export function leaveProject(
+  lifecycle: ProjectSessionLifecycle = defaultProjectSessionLifecycle,
+): void {
+  projectState.current = null;
+  endSession(lifecycle);
 }

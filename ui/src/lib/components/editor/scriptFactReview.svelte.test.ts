@@ -13,10 +13,6 @@ import {
   applyRequestScriptFactProposalCommand,
   applyScriptFactDecisionCommand,
 } from '$lib/stores/propagationProposalProjection.svelte.js';
-import {
-  getSessionScriptBlockEditDraft,
-  resetSessionScriptBlockEditDrafts,
-} from '$lib/stores/scriptBlockEditSession.svelte.js';
 import type { ScriptSegmentProjection } from '$lib/scriptTypes.js';
 import type { ScriptFactEditEvidence } from '$lib/scriptFactTypes.js';
 vi.mock('$lib/commandApi.js', () => ({
@@ -71,7 +67,6 @@ const empty = {
 beforeEach(() => {
   vi.clearAllMocks();
   clearPropagationProposalListProjection();
-  resetSessionScriptBlockEditDrafts();
 });
 
 it('shows actual consumed choices and exact source/fact before-after evidence without automatic analysis', () => {
@@ -164,20 +159,7 @@ it('preserves exact uncertain analysis identity; a new saved revision retires ol
   expect(fresh[1]).not.toBe(old[1]);
 });
 
-it('keeps source and unrelated unsaved drafts during analysis, rejection, acceptance and failed retries', async () => {
-  const draft = (id: string) => {
-    const d = getSessionScriptBlockEditDraft('main', id);
-    d.begin({
-      block: { id, segment_id: id, block_kind: 'action', text: 'Saved ' + id, sort_order: 0 },
-      revision_event_id: 'saved.' + id,
-      spans: [],
-      locks: [],
-    });
-    d.state.text = '  Draft ' + id + ' — 雨\n\n';
-    return d;
-  };
-  const own = draft('B'),
-    other = draft('F');
+it('repeats an unacknowledged acceptance unchanged after the review moves on', async () => {
   let owner = 'owner';
   const review = createScriptFactReview(() => owner);
   vi.mocked(requestScriptFactProposal).mockResolvedValue(empty);
@@ -193,8 +175,6 @@ it('keeps source and unrelated unsaved drafts during analysis, rejection, accept
   expect(vi.mocked(acceptPropagationProposal).mock.calls[1]).toEqual(
     vi.mocked(acceptPropagationProposal).mock.calls[0],
   );
-  expect(own.state.text).toBe('  Draft B — 雨\n\n');
-  expect(other.state.text).toBe('  Draft F — 雨\n\n');
 });
 
 it('refuses late analysis and decision results after the proposal owner is reset', async () => {

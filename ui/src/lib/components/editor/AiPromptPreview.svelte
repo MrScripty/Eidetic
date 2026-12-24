@@ -13,36 +13,26 @@
 </script>
 
 {#if notes.trim()}
-  <details class="context-panel">
-    <summary class="context-panel-summary">
-      Raw AI Prompt
-      <button
-        type="button"
-        class="context-refresh-btn"
-        onclick={(event) => {
-          event.stopPropagation();
-          onrefresh();
-        }}
-        disabled={loading}
-      >
-        {loading ? 'Loading...' : 'Refresh'}
-      </button>
-    </summary>
+  <details>
+    <summary>What the AI is told</summary>
     {#if context}
       <div class="context-display">
         <details>
-          <summary class="context-heading">System Prompt</summary>
+          <summary class="context-heading">Instructions</summary>
           <pre class="context-text">{context.system}</pre>
         </details>
         <details open>
-          <summary class="context-heading">User Prompt</summary>
+          <summary class="context-heading">Story and scene</summary>
           <pre class="context-text">{context.user}</pre>
         </details>
       </div>
     {:else if loading}
-      <p class="context-loading">Loading context...</p>
+      <p class="context-loading">Loading</p>
     {:else}
-      <p class="context-loading">No context available</p>
+      <p class="context-loading">Nothing to show yet. Refresh to read it.</p>
     {/if}
+    <button type="button" class="quiet-button" onclick={onrefresh} disabled={loading}>
+      {loading ? 'Loading' : 'Refresh'}
+    </button>
   </details>
 {/if}

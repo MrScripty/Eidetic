@@ -129,6 +129,9 @@ export function setGenerationContext(nodeId: string, system: string, user: strin
     editorState.streamingTokenCount = 0;
   }
   if (editorState.streamingNodeId === nodeId) {
+    // A second context is a second attempt, which starts its text again.
+    editorState.streamingText = '';
+    editorState.streamingTokenCount = 0;
     editorState.generationContext = { system, user };
     editorState.lastGenerationNodeId = nodeId;
   }

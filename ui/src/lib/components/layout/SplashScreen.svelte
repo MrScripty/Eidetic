@@ -1,349 +1,292 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { createProject, importScript, listProjects, loadProject } from '$lib/api.js';
   import { formatProjectModified } from '$lib/projectModified.js';
-  import { fade } from 'svelte/transition';
-  import { projectState } from '$lib/stores/project.svelte.js';
-  import { activateProjectSession } from '$lib/stores/projectSession.js';
-  import { createProject, loadProject, listProjects } from '$lib/api.js';
+  import type { Project } from '$lib/projectTypes.js';
   import { notify } from '$lib/stores/notifications.svelte.js';
-
-  type View = 'home' | 'new' | 'open';
-  let view: View = $state('home');
-
-  let projects: { name: string; path: string; modified: string }[] = $state([]);
-  let loadingProjects = $state(false);
-  let loadError: string | null = $state(null);
-  let busy = $state(false);
+  import { activateProjectSession } from '$lib/stores/projectSession.js';
 
   const templates = [
-    {
-      id: 'multi_cam',
-      label: 'Multi-Cam Sitcom',
-      desc: 'Traditional multi-camera format with fast A/B cutting',
-    },
-    {
-      id: 'single_cam',
-      label: 'Single-Cam Dramedy',
-      desc: 'Single-camera comedy-drama with cinematic pacing',
-    },
-    {
-      id: 'animated',
-      label: 'Animated Comedy',
-      desc: 'Animated format with flexible scene structure',
-    },
+    { id: 'blank', label: 'Blank script', detail: 'One empty scene' },
+    { id: 'feature', label: 'Feature film', detail: 'Three acts, 110 pages' },
+    { id: 'multi_cam', label: 'Multi-camera sitcom', detail: '22 minutes, quick A and B stories' },
+    { id: 'single_cam', label: 'Single-camera comedy', detail: '22 minutes, longer scenes' },
+    { id: 'animated', label: 'Animated comedy', detail: '22 minutes, loose structure' },
   ];
 
-  async function fetchProjects() {
-    loadingProjects = true;
-    loadError = null;
+  let title = $state('');
+  let template = $state('blank');
+  let projects: { name: string; path: string; modified: string }[] = $state([]);
+  let loading = $state(true);
+  let listError: string | null = $state(null);
+  let error: string | null = $state(null);
+  let busy = $state(false);
+  let fileInput: HTMLInputElement | undefined = $state();
+
+  async function readProjects() {
+    loading = true;
+    listError = null;
     try {
-      projects = await listProjects();
-    } catch (e) {
-      loadError = e instanceof Error ? e.message : 'Failed to load projects';
+      // Modification times are Unix seconds in text, so numeric order is newest first.
+      projects = (await listProjects()).sort((a, b) => Number(b.modified) - Number(a.modified));
+    } catch (failure) {
+      listError = failure instanceof Error ? failure.message : 'Your projects could not be read.';
     } finally {
-      loadingProjects = false;
+      loading = false;
     }
   }
 
-  async function handleNewProject(templateId: string) {
+  onMount(() => void readProjects());
+
+  async function open(read: () => Promise<Project>) {
     if (busy) return;
     busy = true;
+    error = null;
     try {
-      const project = await createProject('Untitled Episode', templateId);
-      await activateProjectSession(project);
-    } catch (e) {
-      notify(
-        'error',
-        `Failed to create project: ${e instanceof Error ? e.message : 'unknown error'}`,
-      );
+      await activateProjectSession(await read());
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : 'The project could not be opened.';
+    } finally {
       busy = false;
     }
   }
 
-  async function handleLoadProject(path: string) {
-    if (busy) return;
-    busy = true;
-    try {
-      const project = await loadProject(path);
-      await activateProjectSession(project);
-    } catch (e) {
-      notify(
-        'error',
-        `Failed to load project: ${e instanceof Error ? e.message : 'unknown error'}`,
-      );
-      busy = false;
-    }
+  async function importFile() {
+    const file = fileInput?.files?.[0];
+    if (!file) return;
+    await open(async () => {
+      const { project, notices } = await importScript(file.name, await file.text());
+      for (const notice of notices) notify('info', notice, 12000);
+      return project;
+    });
+    if (fileInput) fileInput.value = '';
   }
 </script>
 
-{#if !projectState.current}
-  <div class="splash-overlay" transition:fade={{ duration: 200 }}>
-    <div class="splash-card">
-      {#if view === 'home'}
-        <div class="branding">
-          <h1 class="title">Eidetic</h1>
-          <p class="tagline">AI-driven script writing for 30-minute TV episodes</p>
-        </div>
-        <div class="actions">
-          <button type="button" class="action-btn" onclick={() => (view = 'new')}>
-            <span class="action-icon">+</span>
-            <span class="action-label">New Project</span>
-          </button>
-          <button
-            type="button"
-            class="action-btn"
-            onclick={() => {
-              view = 'open';
-              fetchProjects();
-            }}
-          >
-            <span class="action-icon">&#128194;</span>
-            <span class="action-label">Open Project</span>
-          </button>
-        </div>
-      {:else if view === 'new'}
-        <button type="button" class="back-btn" onclick={() => (view = 'home')}>&larr; Back</button>
-        <h2 class="heading">Choose a Template</h2>
-        <div class="template-list">
-          {#each templates as tmpl}
-            <button
-              type="button"
-              class="template-card"
-              disabled={busy}
-              onclick={() => handleNewProject(tmpl.id)}
-            >
-              <span class="template-name">{tmpl.label}</span>
-              <span class="template-desc">{tmpl.desc}</span>
-            </button>
-          {/each}
-        </div>
-      {:else if view === 'open'}
-        <button type="button" class="back-btn" onclick={() => (view = 'home')}>&larr; Back</button>
-        <h2 class="heading">Open Project</h2>
-        {#if loadingProjects}
-          <p class="status-text">Loading projects...</p>
-        {:else if loadError}
-          <p class="error-text">{loadError}</p>
-          <button type="button" class="retry-btn" onclick={fetchProjects}>Retry</button>
-        {:else if projects.length === 0}
-          <p class="status-text">No saved projects found.</p>
-        {:else}
-          <div class="project-list">
-            {#each projects as proj}
+<main class="start">
+  <h1>Eidetic</h1>
+  <p class="purpose">Write the scenes you know. The AI drafts the ones you leave open.</p>
+
+  {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  <div class="columns">
+    <form
+      onsubmit={(event) => {
+        event.preventDefault();
+        void open(() => createProject(title.trim(), template));
+      }}
+    >
+      <h2>New script</h2>
+      <label for="title">Title</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="title" bind:value={title} maxlength="120" required autofocus autocomplete="off" />
+      <fieldset>
+        <legend>Start from</legend>
+        {#each templates as { id, label, detail } (id)}
+          <label class="template">
+            <input type="radio" name="template" value={id} bind:group={template} />
+            <span>{label}</span>
+            <span class="detail">{detail}</span>
+          </label>
+        {/each}
+      </fieldset>
+      <button type="submit" class="primary" disabled={busy || title.trim() === ''}
+        >Create script</button
+      >
+    </form>
+
+    <section aria-labelledby="open-heading">
+      <h2 id="open-heading">Your scripts</h2>
+      {#if loading}
+        <p class="detail">Reading your scripts</p>
+      {:else if listError}
+        <p class="error" role="alert">{listError}</p>
+        <button type="button" onclick={() => void readProjects()}>Read again</button>
+      {:else if projects.length === 0}
+        <p class="detail">Scripts you create or import appear here.</p>
+      {:else}
+        <ul>
+          {#each projects as project (project.path)}
+            <li>
               <button
                 type="button"
-                class="project-item"
                 disabled={busy}
-                onclick={() => handleLoadProject(proj.path)}
+                onclick={() => void open(() => loadProject(project.path))}
               >
-                <span class="project-name">{proj.name}</span>
-                <span class="project-modified">{formatProjectModified(proj.modified)}</span>
+                <span>{project.name}</span>
+                <span class="detail">{formatProjectModified(project.modified)}</span>
               </button>
-            {/each}
-          </div>
-        {/if}
+            </li>
+          {/each}
+        </ul>
       {/if}
-    </div>
+      <h2 class="import">Import a script</h2>
+      <p class="detail">Final Draft (.fdx) or Fountain. The file itself is not changed.</p>
+      <input
+        bind:this={fileInput}
+        class="visually-hidden"
+        type="file"
+        tabindex="-1"
+        accept=".fdx,.fountain,.spmd,.txt"
+        aria-label="Script file"
+        onchange={() => void importFile()}
+      />
+      <button type="button" disabled={busy} onclick={() => fileInput?.click()}>Choose file</button>
+    </section>
   </div>
-{/if}
+</main>
 
 <style>
-  .splash-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 200;
-    background: var(--color-bg-primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .splash-card {
-    max-width: 520px;
-    width: 100%;
-    padding: 48px;
-    background: var(--color-bg-secondary);
-    border: 1px solid var(--color-border-default);
-    border-radius: 12px;
-  }
-
-  .branding {
-    text-align: center;
-    margin-bottom: 40px;
-  }
-
-  .title {
-    font-size: 3rem;
-    font-weight: 300;
-    color: var(--color-text-primary);
-    margin: 0 0 8px;
-  }
-
-  .tagline {
-    color: var(--color-text-secondary);
-    margin: 0;
-  }
-
-  .actions {
-    display: flex;
-    gap: 16px;
-  }
-
-  .action-btn {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-    padding: 24px 16px;
-    background: var(--color-bg-surface);
-    border: 1px solid var(--color-border-default);
-    border-radius: 8px;
-    color: var(--color-text-primary);
-    cursor: pointer;
-    transition: background 0.15s;
-  }
-
-  .action-btn:hover {
-    background: var(--color-bg-hover);
-  }
-
-  .action-icon {
-    font-size: 1.8rem;
-    line-height: 1;
-  }
-
-  .action-label {
-    font-size: 0.95rem;
-  }
-
-  .back-btn {
-    background: none;
-    border: none;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    padding: 0;
-    margin-bottom: 16px;
-    font-size: 0.85rem;
-  }
-
-  .back-btn:hover {
-    color: var(--color-text-primary);
-  }
-
-  .heading {
-    font-size: 1.3rem;
-    font-weight: 400;
-    color: var(--color-text-primary);
-    margin: 0 0 20px;
-  }
-
-  .template-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .template-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 16px;
-    background: var(--color-bg-surface);
-    border: 1px solid var(--color-border-default);
-    border-radius: 8px;
-    color: var(--color-text-primary);
-    cursor: pointer;
-    text-align: left;
-    transition: background 0.15s;
-  }
-
-  .template-card:hover:not(:disabled) {
-    background: var(--color-bg-hover);
-  }
-
-  .template-card:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .template-name {
-    font-size: 0.95rem;
-    font-weight: 500;
-  }
-
-  .template-desc {
-    font-size: 0.8rem;
-    color: var(--color-text-secondary);
-  }
-
-  .project-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    max-height: 320px;
+  .start {
+    box-sizing: border-box;
+    height: 100vh;
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 9vh 32px 32px;
     overflow-y: auto;
   }
 
-  .project-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 12px 16px;
-    background: var(--color-bg-surface);
-    border: 1px solid var(--color-border-default);
-    border-radius: 8px;
-    color: var(--color-text-primary);
-    cursor: pointer;
-    text-align: left;
-    transition: background 0.15s;
+  h1 {
+    margin: 0;
+    font-family: 'Courier Prime', 'Courier New', monospace;
+    font-size: 2.4rem;
+    font-weight: 700;
+    line-height: 1.1;
   }
 
-  .project-item:hover:not(:disabled) {
-    background: var(--color-bg-hover);
-  }
-
-  .project-item:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .project-name {
-    font-size: 0.9rem;
-  }
-
-  .project-modified {
-    font-size: 0.75rem;
-    color: var(--color-text-muted);
-  }
-
-  .status-text {
+  .purpose {
+    margin: 6px 0 40px;
     color: var(--color-text-secondary);
-    text-align: center;
-    padding: 24px 0;
-    margin: 0;
+    font-size: 1.05rem;
   }
 
-  .error-text {
-    color: var(--color-danger);
-    text-align: center;
-    padding: 16px 0 8px;
-    margin: 0;
+  .columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 48px;
   }
 
-  .retry-btn {
+  h2 {
+    margin: 0 0 12px;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .import {
+    margin-top: 32px;
+  }
+
+  label {
     display: block;
-    margin: 0 auto;
-    padding: 6px 16px;
-    background: var(--color-bg-surface);
+    margin-bottom: 4px;
+  }
+
+  #title {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 10px;
     border: 1px solid var(--color-border-default);
-    border-radius: 6px;
+    border-radius: 4px;
+    background: var(--color-bg-secondary);
     color: var(--color-text-primary);
+    font: inherit;
+  }
+
+  fieldset {
+    margin: 18px 0;
+    padding: 0;
+    border: 0;
+  }
+
+  legend {
+    margin-bottom: 4px;
+    padding: 0;
+  }
+
+  .template {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0 10px;
+    margin: 0;
+    padding: 5px 0;
     cursor: pointer;
+  }
+
+  .template .detail {
+    grid-column: 2;
+  }
+
+  .template input {
+    align-self: center;
+    margin: 0;
+    accent-color: var(--color-text-primary);
+  }
+
+  .detail {
+    margin: 0;
+    color: var(--color-text-secondary);
     font-size: 0.85rem;
   }
 
-  .retry-btn:hover {
-    background: var(--color-bg-hover);
+  ul {
+    max-height: 300px;
+    margin: 0 -10px;
+    padding: 0;
+    overflow-y: auto;
+    list-style: none;
+  }
+
+  button {
+    padding: 7px 14px;
+    border: 1px solid var(--color-border-default);
+    border-radius: 4px;
+    background: none;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    font: inherit;
+  }
+
+  li button {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    text-align: left;
+  }
+
+  button:hover:not(:disabled) {
+    background: var(--color-bg-secondary);
+  }
+
+  .primary {
+    border-color: var(--color-text-primary);
+    background: var(--color-text-primary);
+    color: var(--color-bg-primary);
+    font-weight: 600;
+  }
+
+  .primary:hover:not(:disabled) {
+    background: var(--color-page);
+  }
+
+  button:disabled {
+    border-color: var(--color-border-default);
+    background: none;
+    color: var(--color-text-muted);
+    cursor: default;
+  }
+
+  .import + .detail {
+    margin-bottom: 12px;
+  }
+
+  .error {
+    margin: 0 0 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--color-danger-border);
+    border-radius: 4px;
+    background: var(--color-danger-bg);
   }
 </style>

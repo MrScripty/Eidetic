@@ -13,7 +13,7 @@ use crate::ydoc::{ContentField, DocCommand};
 #[derive(Deserialize)]
 pub struct CreateProjectRequest {
     pub name: String,
-    /// "multi_cam", "single_cam", or "animated".
+    /// "blank", "feature", "multi_cam", "single_cam", or "animated".
     pub template: String,
 }
 
@@ -38,28 +38,52 @@ pub async fn create_project(
     request: CreateProjectRequest,
 ) -> Result<serde_json::Value, BackendError> {
     validation::validate_name(&request.name, "project name")?;
+    let template = match request.template.as_str() {
+        "blank" => Template::Blank,
+        "feature" => Template::Feature,
+        "multi_cam" => Template::MultiCam,
+        "single_cam" => Template::SingleCam,
+        "animated" => Template::Animated,
+        _ => return Err(BackendError::bad_request("unknown project template")),
+    };
+    open_new_project(state, template.build_project(request.name.trim()), |_| {
+        Ok(())
+    })
+    .await
+}
+
+/// Save a new project in its own folder and make it the active one. `fill` adds
+/// content before anyone can see the project. When this returns, the database
+/// exists, so the first read cannot arrive before the first save.
+pub(crate) async fn open_new_project(
+    state: &AppState,
+    project: eidetic_core::Project,
+    fill: impl FnOnce(&mut rusqlite::Connection) -> Result<(), BackendError> + Send + 'static,
+) -> Result<serde_json::Value, BackendError> {
     let session = state.project_session_gate.clone().lock_owned().await;
     let worker = state.clone();
     crate::state::complete_project_session_work(state, session, async move {
         let state = &worker;
-
-        let template = match request.template.as_str() {
-            "single_cam" => Template::SingleCam,
-            "animated" => Template::Animated,
-            _ => Template::MultiCam,
-        };
-
-        let project = template.build_project(request.name);
-        let project_root = persistence::default_project_dir();
-        let save_path = validation::validate_project_path(
-            persistence::project_save_path(&project.name)
-                .to_string_lossy()
-                .as_ref(),
-            &project_root,
-        )?;
         let json =
             serde_json::to_value(&project).map_err(|e| BackendError::internal(e.to_string()))?;
         persist_active_project(state).await?;
+        let save_path = persistence::claim_project_path(&project.name)
+            .map_err(|error| BackendError::internal(format!("cannot create project: {error}")))?;
+        let save_path = validation::validate_project_path(
+            save_path.to_string_lossy().as_ref(),
+            &persistence::default_project_dir(),
+        )?;
+        persistence::save_project(&project, &save_path, None)
+            .await
+            .map_err(BackendError::internal)?;
+        let path = save_path.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut conn = crate::sqlite::open_write_connection(&path)
+                .map_err(|error| BackendError::internal(error.to_string()))?;
+            fill(&mut conn)
+        })
+        .await
+        .map_err(|error| BackendError::internal(format!("project setup failed: {error}")))??;
         populate_ydoc_from_project(state, &project).await?;
         stop_generations(state).await;
         replace_active_project(state, project, save_path);
@@ -332,5 +356,16 @@ mod tests {
             error.message(),
             "project name contains unsupported characters"
         );
+    }
+
+    #[tokio::test]
+    async fn create_project_rejects_an_unknown_template() {
+        let state = AppState::new().await;
+        let request = CreateProjectRequest {
+            name: "Low Tide".into(),
+            template: "opera".into(),
+        };
+        let error = create_project(&state, request).await.unwrap_err();
+        assert_eq!(error.message(), "unknown project template");
     }
 }

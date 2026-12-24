@@ -57,6 +57,15 @@ pumas-library = { path = "/path/to/Pumas-Library/rust/crates/pumas-core" }
 
 The override changes `Cargo.lock`; do not commit that change.
 
+## Script Exchange Dependencies
+
+- `printpdf` 0.3.4 (MIT), without default features, draws the PDF from Eidetic's own
+  page layout. It replaces `genpdf`, which laid out text itself.
+- `roxmltree` 0.20 (MIT or Apache-2.0) reads Final Draft files. It does not load
+  external entities, and DTDs stay disabled because the files are untrusted.
+- Courier Prime (OFL-1.1) is bundled in `crates/server/assets/fonts` with its licence,
+  so exports do not depend on fonts installed on the machine. It covers Latin text.
+
 ## Tracked Exceptions
 
 - Duplicate Rust crates are currently reviewed as warnings. The Bevy, Tauri,

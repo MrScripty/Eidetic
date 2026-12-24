@@ -21,7 +21,7 @@ tracing-subscriber = { workspace = true }
 reqwest = { workspace = true }
 tokio-stream = { workspace = true }
 dirs = { workspace = true }
-genpdf = { workspace = true }
+printpdf = { workspace = true }
 rusqlite = { workspace = true }
 yrs = { workspace = true }
 pumas-library = { workspace = true }

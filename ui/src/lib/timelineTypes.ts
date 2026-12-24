@@ -96,8 +96,8 @@ export interface TimelineGap {
 }
 
 export const TIMELINE = {
-  /** Total episode duration in ms (22 min). */
-  DURATION_MS: 1_320_000,
+  /** Length assumed until a project's timeline is read (22 min). */
+  DEFAULT_DURATION_MS: 1_320_000,
   /** Minimum clip width in pixels. */
   MIN_CLIP_WIDTH_PX: 20,
   /** Pixels per millisecond at default zoom (1x). */

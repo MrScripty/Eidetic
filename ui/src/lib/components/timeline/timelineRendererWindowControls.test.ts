@@ -58,13 +58,13 @@ describe('timeline renderer window controls', () => {
   it('keeps icon controls accessible and disables only unavailable actions', () => {
     expect(timelineRendererWindowControlState('open', null, false)).toEqual({
       action: 'open',
-      label: 'Open timeline renderer',
+      label: 'Open the timeline in its own window',
       disabled: false,
     });
     expect(timelineRendererWindowControlState('refresh', null, true).disabled).toBe(true);
     expect(timelineRendererWindowControlState('focus', status({ running: true }), false)).toEqual({
       action: 'focus',
-      label: 'Focus timeline renderer',
+      label: 'Bring the timeline window to the front',
       disabled: true,
     });
     expect(
