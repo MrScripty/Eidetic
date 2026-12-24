@@ -1,6 +1,6 @@
 use eidetic_core::contracts::{
-    ChangeEventId, ScriptImpactCause, ScriptImpactProjection, ScriptImpactReason, ScriptSegmentId,
-    SemanticDependencyEndpoint,
+    ChangeEventId, ScriptBlockKind, ScriptContextBlock, ScriptImpactCause, ScriptImpactProjection,
+    ScriptImpactReason, ScriptSegmentId, SemanticDependencyEndpoint, StoryImpactCause,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -9,9 +9,23 @@ use crate::semantic_dependency_store::{
     self, DependencyDirection, DependencyEndpointFilter, SemanticDependencyFilter,
 };
 
+use crate::story_memory::impact::{KeyedCause, StoryImpacts};
+
+/// One segment alone. A whole script reads story memory once for all of them.
+#[cfg(test)]
 pub(crate) fn load_impact(
     conn: &Connection,
     segment: &ScriptSegmentId,
+) -> Result<Option<ScriptImpactProjection>, HistoryStoreError> {
+    load_impact_with(conn, segment, StoryImpacts::load(conn)?.as_ref())
+}
+
+/// `None` for text the AI did not write. Causes the writer has already looked
+/// at and kept are left out.
+pub(crate) fn load_impact_with(
+    conn: &Connection,
+    segment: &ScriptSegmentId,
+    story: Option<&StoryImpacts<'_>>,
 ) -> Result<Option<ScriptImpactProjection>, HistoryStoreError> {
     let generation = conn
         .query_row(
@@ -53,6 +67,7 @@ pub(crate) fn load_impact(
         &block,
         &dependencies,
     )?;
+    let read = ScreenplayRead::load(conn, generation_event_id)?;
     let mut causes = Vec::new();
     for dependency in dependencies {
         if dependency
@@ -79,9 +94,14 @@ pub(crate) fn load_impact(
             }
             continue;
         }
+        let is_screenplay = matches!(
+            dependency.target,
+            SemanticDependencyEndpoint::ScriptBlock { .. }
+                | SemanticDependencyEndpoint::ScriptSegment { .. }
+        );
         let state = match &dependency.target {
             SemanticDependencyEndpoint::ScriptBlock { block_id } => conn.query_row(
-                "SELECT b.updated_event_id, b.deleted_event_id IS NOT NULL OR s.deleted_event_id IS NOT NULL OR d.deleted_event_id IS NOT NULL, s.id
+                "SELECT COALESCE(b.deleted_event_id, b.updated_event_id), b.deleted_event_id IS NOT NULL OR s.deleted_event_id IS NOT NULL OR d.deleted_event_id IS NOT NULL, s.id
                  FROM script_blocks b JOIN script_segments s ON s.id = b.segment_id
                  JOIN script_documents d ON d.id = s.document_id WHERE b.id = ?1", [block_id.as_str()],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?))).optional()?,
@@ -108,6 +128,21 @@ pub(crate) fn load_impact(
         if state
             .as_ref()
             .is_some_and(|(_, _, input_segment)| input_segment == segment.as_str())
+        {
+            continue;
+        }
+        // An edit that was undone leaves what this scene was written from.
+        if is_screenplay
+            && let Some((_, _, input_segment)) = &state
+            && read.is_unchanged(conn, input_segment)?
+        {
+            continue;
+        }
+        // What the AI wrote since is not a change of the writer's. Anything
+        // lasting in it reaches this scene through story memory.
+        if is_screenplay
+            && let Some((revision, _, _)) = &state
+            && was_generated(conn, revision)?
         {
             continue;
         }
@@ -170,6 +205,24 @@ pub(crate) fn load_impact(
         generation_event_id,
         segment,
     )?);
+    let story = match story {
+        Some(story) => story_causes(conn, segment, generation_event_id, story)?,
+        None => Vec::new(),
+    };
+    let kept = crate::script_scene_keep::kept(conn, segment, generation_event_id)?;
+    let mut review_keys = Vec::new();
+    let mut open = |key: String| {
+        let open = !kept.contains(&key);
+        if open {
+            review_keys.push(key);
+        }
+        open
+    };
+    causes.retain(|cause| open(cause_key(cause)));
+    let story: Vec<StoryImpactCause> = story
+        .into_iter()
+        .filter_map(|(key, cause)| open(key).then_some(cause))
+        .collect();
     Ok(Some(ScriptImpactProjection {
         generation_event_id,
         output_block_id: Some(
@@ -178,9 +231,114 @@ pub(crate) fn load_impact(
         ),
         lineage_available,
         fact_edit,
-        needs_review: !causes.is_empty(),
+        needs_review: !review_keys.is_empty(),
         causes,
+        story,
+        review_keys,
     }))
+}
+
+/// The screenplay a scene was written from.
+struct ScreenplayRead(Vec<ScriptContextBlock>);
+
+impl ScreenplayRead {
+    fn load(conn: &Connection, generation: ChangeEventId) -> Result<Self, HistoryStoreError> {
+        let inputs = crate::script_context_scope::recorded_inputs(conn, generation)?;
+        Ok(Self(inputs.unwrap_or_default()))
+    }
+
+    /// Whether a segment has the same words, in the same elements and at the
+    /// same time, whatever happened to it in between.
+    fn is_unchanged(&self, conn: &Connection, segment: &str) -> Result<bool, HistoryStoreError> {
+        let mut read = self
+            .0
+            .iter()
+            .filter(|input| input.segment_id.as_str() == segment)
+            .peekable();
+        let Some(first) = read.peek().copied() else {
+            return Ok(false);
+        };
+        let place = conn
+            .query_row(
+                "SELECT s.start_ms, s.end_ms FROM script_segments s
+                 JOIN script_documents d ON d.id = s.document_id
+                 WHERE s.id = ?1 AND s.deleted_event_id IS NULL AND d.deleted_event_id IS NULL",
+                [segment],
+                |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
+            )
+            .optional()?;
+        if place != Some((first.start_ms, first.end_ms)) {
+            return Ok(false);
+        }
+        let mut before = Vec::new();
+        for input in read {
+            let Some(kind) = &input.block_kind else {
+                return Ok(false);
+            };
+            add_elements(&mut before, kind, &input.text);
+        }
+        let mut now = Vec::new();
+        for block in crate::script_store::load_blocks(conn, &first.segment_id)? {
+            add_elements(&mut now, &block.block.block_kind, &block.block.text);
+        }
+        Ok(before == now)
+    }
+}
+
+/// An AI passage is one block until the writer edits it, and one for each
+/// element after that. Compared as elements, both are the same screenplay.
+fn add_elements(elements: &mut Vec<(ScriptBlockKind, String)>, kind: &ScriptBlockKind, text: &str) {
+    if *kind == ScriptBlockKind::Action {
+        let read = eidetic_core::script::fountain::read_passage(text);
+        elements.extend(read.into_iter().map(|part| (part.kind, part.text)));
+    } else if !text.trim().is_empty() {
+        elements.push((kind.clone(), text.trim().to_owned()));
+    }
+}
+
+fn was_generated(conn: &Connection, event: &str) -> Result<bool, HistoryStoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM script_generations WHERE event_id = ?1)",
+        [event],
+        |row| row.get(0),
+    )?)
+}
+
+/// A further change to the same input is another cause.
+fn cause_key(cause: &ScriptImpactCause) -> String {
+    let now = cause
+        .current_revision_event_id
+        .map_or_else(|| "gone".to_owned(), |event| event.0.to_string());
+    format!("{}@{now}", cause.dependency_id.as_str())
+}
+
+fn story_causes(
+    conn: &Connection,
+    segment: &ScriptSegmentId,
+    generation: ChangeEventId,
+    story: &StoryImpacts<'_>,
+) -> Result<Vec<KeyedCause>, HistoryStoreError> {
+    let Some((node, text)) = conn
+        .query_row(
+            "SELECT s.source_node_id, (SELECT group_concat(b.text, char(10)) FROM script_blocks b
+                 WHERE b.segment_id = s.id AND b.deleted_event_id IS NULL)
+             FROM script_segments s WHERE s.id = ?1",
+            [segment.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(Vec::new());
+    };
+    match node {
+        Some(node) => story.since(&node, generation, &text.unwrap_or_default()),
+        None => Ok(Vec::new()),
+    }
 }
 
 fn parse_event(value: &str) -> Result<ChangeEventId, HistoryStoreError> {

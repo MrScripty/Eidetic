@@ -18,6 +18,8 @@ the MCP server all read and write it through this module.
 | `read.rs` | Finding scenes, bible entries and facts, and `look_up`. |
 | `script.rs` | `read_scene` and `find_in_script`. |
 | `affected.rs` | `scenes_affected`. |
+| `impact.rs` | Written scenes that no longer fit what the story holds true, and why. |
+| `review.rs` | Questions, what a scene decided, and the writer's corrections, in plain words. |
 | `brief.rs` | `scene_brief` within a fixed size, and the same facts in sections for a scene's prompt. |
 | `render.rs` | Facts as short plain lines. |
 | `tools.rs` | The tools a model sees, with lenient arguments and errors it can act on. |
@@ -58,6 +60,14 @@ then saves facts, statements and the receipt in the change that saves the text.
 one of them again retires a fact only if no other states it. If another does, the
 fact moves to the first scene that still says it.
 
+A question about the writer's own words closes itself when the words change so that
+they agree again. Turning down the AI's version does not hide a later line of the
+writer's that says the same thing.
+
+`impact.rs` measures a written scene from the change that saved it. It compares the
+facts the scene was given, and the facts its text states, with what holds now. A
+value that was changed back is no longer a cause.
+
 ## Alternatives Rejected
 - Saving planned facts at once and removing them if the scene fails: a crash
   between the two would leave them true.
@@ -81,6 +91,7 @@ fact moves to the first scene that still says it.
 - An AI fact the writer accepts or restates is the writer's, and no new draft
   retires it.
 - A question that is open, or that the writer turned down, is not asked again.
+- No text for the writer names a handle, a kind or a table.
 - Receipts hold the facts a scene was given. What it set is found from the facts.
 
 ## Revisit Triggers
@@ -109,7 +120,10 @@ cargo run -p eidetic-server --bin eidetic-story-mcp -- "My Story.db"
 
 ## API Consumer Contract
 - `service` functions act on the open project and announce changes with
-  `BibleChanged`. No Tauri command exposes them yet.
+  `BibleChanged`. The desktop commands are in `src-tauri/src/commands/story_memory.rs`
+  and `src-tauri/src/projections/story_memory.rs`.
+- An answer or correction carries the version of each side that was shown. If either
+  has changed, it is refused as a conflict and nothing is saved.
 - `StoryTools` opens the file itself. Without a writing tool it opens read-only.
 - The MCP server is safe beside the open app, because SQLite gives each read one
   snapshot. It only reads unless given `--allow-writes`. The app gets no notice

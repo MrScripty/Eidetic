@@ -246,12 +246,32 @@ pub(crate) fn cause(
     );
     let inputs = crate::ai_script_context::load_script_context(conn, node_id, start, end)?;
     let current = capture(conn, node_id, start, end, &inputs)?;
-    let old = signature(&before, &old_inputs, output);
+    let mut old = signature(&before, &old_inputs, output);
     let mut new = signature(&current, &inputs, output);
     // Left out for size and not new to this scene.
     new.retain(|(id, _)| {
         !before.segment_ids.contains(id) || old.iter().any(|(supplied, _)| supplied == id)
     });
+    // Scenes the AI has written since are not a change of the writer's. They also
+    // push others out of a window that holds only so many, so only a scene that
+    // is gone counts as having left.
+    let added = new.len();
+    let mut written_since = Vec::new();
+    for (id, _) in &new {
+        if !old.iter().any(|(known, _)| known == id) && generated_since(conn, id, event)? {
+            written_since.push(id.clone());
+        }
+    }
+    new.retain(|(id, _)| !written_since.contains(id));
+    if new.len() < added {
+        let mut pushed_out = Vec::new();
+        for (id, _) in &old {
+            if !new.iter().any(|(known, _)| known == id) && has_text(conn, id)? {
+                pushed_out.push(id.clone());
+            }
+        }
+        old.retain(|(id, _)| !pushed_out.contains(id));
+    }
     if before.node_id == current.node_id && old == new {
         return Ok(None);
     }
@@ -283,6 +303,29 @@ pub(crate) fn cause(
         reason: ScriptImpactReason::ContextChanged,
         input_excerpt: Some(explanation.join(" ").chars().take(180).collect()),
     }))
+}
+
+fn generated_since(
+    conn: &Connection,
+    segment: &ScriptSegmentId,
+    event: ChangeEventId,
+) -> Result<bool, HistoryStoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM script_generations later
+             JOIN script_generations this ON this.event_id = ?2
+             WHERE later.segment_id = ?1 AND later.rowid > this.rowid)",
+        [segment.as_str(), &event.0.to_string()],
+        |row| row.get(0),
+    )?)
+}
+
+fn has_text(conn: &Connection, segment: &ScriptSegmentId) -> Result<bool, HistoryStoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM script_blocks b JOIN script_segments s ON s.id = b.segment_id
+             WHERE s.id = ?1 AND s.deleted_event_id IS NULL AND b.deleted_event_id IS NULL)",
+        [segment.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 fn name(

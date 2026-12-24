@@ -313,11 +313,13 @@ fn load_segments(
     )?;
     let rows = statement.query_map([document_id.as_str()], row_to_segment)?;
 
+    let story = crate::story_memory::impact::StoryImpacts::load(conn)?;
     let mut segments = Vec::new();
     for row in rows {
         let segment = row?;
         let blocks = load_blocks(conn, &segment.id)?;
-        let impact = crate::script_impact_projection::load_impact(conn, &segment.id)?;
+        let impact =
+            crate::script_impact_projection::load_impact_with(conn, &segment.id, story.as_ref())?;
         segments.push(ScriptSegmentProjection {
             segment,
             blocks,

@@ -106,6 +106,13 @@ impl Cast {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// Entries of one kind, in bible order.
+    pub fn of_schema<'a>(&'a self, schema: &'a str) -> impl Iterator<Item = &'a Entry> {
+        self.entries
+            .iter()
+            .filter(move |entry| entry.schema == schema)
+    }
+
     /// Match a name on case, articles, punctuation, aliases and any one word of
     /// a longer name. A near spelling is accepted only when `forgiving`.
     pub fn find(&self, name: &str, forgiving: bool) -> Lookup<'_> {

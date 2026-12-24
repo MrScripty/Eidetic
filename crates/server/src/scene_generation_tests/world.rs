@@ -293,6 +293,7 @@ impl World {
                 fact: question.number,
                 expected_event_id: question.event_id,
                 accept,
+                expected_against_event_id: None,
             }),
         )
         .await

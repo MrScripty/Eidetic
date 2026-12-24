@@ -1,7 +1,7 @@
 //! Which written scenes a fact matters to.
 use std::collections::HashMap;
 
-use eidetic_core::contracts::{StoryFactSource, StoryFactStatus};
+use eidetic_core::contracts::{StoryFactSource, StoryFactStatus, StoryTouchReason};
 
 use super::facts::{self, Fact};
 use super::read::{Answer, Memory, ReadError, wrong};
@@ -15,7 +15,7 @@ pub struct Affected {
     pub scene_number: u32,
     pub old: Option<Fact>,
     pub new: Option<Fact>,
-    pub why: String,
+    pub why: StoryTouchReason,
 }
 
 impl Memory<'_> {
@@ -109,8 +109,8 @@ impl Memory<'_> {
     }
 
     /// Scenes given a fact at this address, and scenes whose lines name what it
-    /// is about, with the reason in words.
-    fn scenes_linked_to(&self, fact: &Fact) -> Result<HashMap<u32, String>, ReadError> {
+    /// is about, with the reason.
+    fn scenes_linked_to(&self, fact: &Fact) -> Result<HashMap<u32, StoryTouchReason>, ReadError> {
         let mut links = HashMap::new();
         for named in fact.named() {
             let terms: Vec<String> = self
@@ -135,7 +135,9 @@ impl Memory<'_> {
             for scene in statement.query_map([terms.join(" OR ")], |row| row.get(0))? {
                 links
                     .entry(scene?)
-                    .or_insert_with(|| format!("names {}", named.name));
+                    .or_insert_with(|| StoryTouchReason::Mentions {
+                        name: named.name.clone(),
+                    });
             }
         }
         let mut statement = self.conn.prepare_cached(
@@ -143,7 +145,7 @@ impl Memory<'_> {
              JOIN story_scene_receipts r ON r.fact = f.number WHERE f.address = ?1",
         )?;
         for scene in statement.query_map([&fact.address], |row| row.get(0))? {
-            links.insert(scene?, "was written from it".to_owned());
+            links.insert(scene?, StoryTouchReason::WrittenFromIt);
         }
         Ok(links)
     }
@@ -172,7 +174,10 @@ impl Memory<'_> {
             text.push_str(&format!(
                 "{} ({}): was {}; now {}\n",
                 item.scene,
-                item.why,
+                match &item.why {
+                    StoryTouchReason::WrittenFromIt => "was written from it".to_owned(),
+                    StoryTouchReason::Mentions { name } => format!("names {name}"),
+                },
                 say(&item.old),
                 say(&item.new)
             ));

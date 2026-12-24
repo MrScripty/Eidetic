@@ -16,6 +16,7 @@ models to the desktop UI.
 | `affect.rs` | Affect projection adapters. |
 | `context.rs` | Context stack and influence projection adapters. |
 | `story_script.rs` | Story and script projection adapters. |
+| `story_memory.rs` | Open questions, what a scene decided, and the scenes a change touches. |
 
 ## Problem
 

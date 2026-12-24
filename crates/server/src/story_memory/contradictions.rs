@@ -12,7 +12,7 @@ use super::facts::{self, Fact, Select, address};
 use super::names::{Cast, Entry, Lookup, plain};
 use super::order::Scene;
 use super::read::{Memory, ReadError};
-use super::record::{NewFact, asked_before, fact_id, insert_question};
+use super::record::{NewFact, asked_before, fact_id, insert_question, says_the_same, set_status};
 use crate::history_store::{self, HistoryStoreError};
 use crate::script_scene_layout::{self, SceneLayout};
 
@@ -22,22 +22,56 @@ struct Said {
     block: Option<ScriptBlockId>,
 }
 
+/// Whether the scene a question came from still says it.
+pub(super) fn still_said(memory: &Memory<'_>, question: &Fact) -> Result<bool, ReadError> {
+    let Some(scene) = question
+        .from_scene
+        .and_then(|scene| memory.order.get(scene))
+    else {
+        return Ok(false);
+    };
+    Ok(said_in(memory, scene)?
+        .iter()
+        .any(|said| said.draft.kind == question.kind && says_the_same(question, &said.draft)))
+}
+
+/// Questions about words that are no longer in the scene.
+fn no_longer_said(memory: &Memory<'_>, node: NodeId) -> Result<Vec<Fact>, ReadError> {
+    let Some(scene) = memory.scene_of_node(&node.0.to_string())? else {
+        return Ok(Vec::new());
+    };
+    let mut gone = Vec::new();
+    for question in facts::questions(memory.conn)? {
+        if question.source == StoryFactSource::Imported
+            && question.from_scene == Some(scene.number)
+            && !still_said(memory, &question)?
+        {
+            gone.push(question);
+        }
+    }
+    Ok(gone)
+}
+
 /// Ask the writer about each place where a scene's notes or their own lines
-/// disagree with a known fact. Returns how many new questions there are.
+/// disagree with a known fact, and drop questions about words that are gone.
+/// Returns how many questions changed.
 pub(crate) fn raise(
     conn: &mut Connection,
     node: NodeId,
     created_at_ms: u64,
 ) -> Result<usize, HistoryStoreError> {
     super::create_schema(conn)?;
-    let found = {
+    let (found, gone) = {
         let tx = conn.unchecked_transaction()?;
-        find(&Memory::load(&tx)?, node).map_err(|error| match error {
-            ReadError::Store(error) => error,
-            ReadError::Caller(message) => HistoryStoreError::InvalidValue(message),
-        })?
+        let memory = Memory::load(&tx)?;
+        find(&memory, node)
+            .and_then(|found| Ok((found, no_longer_said(&memory, node)?)))
+            .map_err(|error| match error {
+                ReadError::Store(error) => error,
+                ReadError::Caller(message) => HistoryStoreError::InvalidValue(message),
+            })?
     };
-    if found.is_empty() {
+    if found.is_empty() && gone.is_empty() {
         return Ok(0);
     }
     let command = CommandEnvelope::new(RecordStoryFactsCommand {
@@ -63,10 +97,14 @@ pub(crate) fn raise(
                 let new = question(fact_id(command.id, index), draft);
                 insert_question(tx, &order, &new, *against, &event, index)?;
             }
+            for (index, question) in gone.iter().enumerate() {
+                let retired = StoryFactStatus::Retired;
+                set_status(tx, question, retired, None, &event, found.len() + index)?;
+            }
             Ok(())
         },
     )?;
-    Ok(found.len())
+    Ok(found.len() + gone.len())
 }
 
 /// The text may be the writer's or an outline's, so it is not a writer's fact
@@ -110,7 +148,14 @@ fn find(memory: &Memory<'_>, node: NodeId) -> Result<Vec<(StoryFactDraft, u32)>,
         let twice = found
             .iter()
             .any(|(other, number)| *number == against.number && other.kind == draft.kind);
-        if !twice && asked_before(memory.conn, &draft, &own_address, against.number)?.is_none() {
+        // Turning the AI down says nothing about the writer's own words.
+        let asked = asked_before(memory.conn, &draft, &own_address, against.number)?
+            .iter()
+            .any(|asked| {
+                asked.status == StoryFactStatus::Question
+                    || asked.source == StoryFactSource::Imported
+            });
+        if !twice && !asked {
             found.push((draft, against.number));
         }
     }

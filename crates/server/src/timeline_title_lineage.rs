@@ -222,7 +222,8 @@ pub(crate) fn impact(
         )?;
         let (current_revision_event_id, reason) = if live {
             let current = capture(conn, input.node_id)?;
-            if current == *input {
+            // A name that was changed back is the name that was read.
+            if current.name == input.name {
                 continue;
             }
             (current.revision_event_id, ScriptImpactReason::Changed)

@@ -113,6 +113,50 @@ pub async fn scenes_affected(state: &AppState, fact: u32) -> Result<Vec<Affected
     .await
 }
 
+/// Open questions as the interface shows them.
+pub async fn question_list(state: &AppState) -> Result<StoryQuestionListProjection, BackendError> {
+    read(state, |memory| {
+        Ok(StoryQuestionListProjection {
+            questions: memory.open_questions()?,
+        })
+    })
+    .await
+}
+
+/// What a scene decided, for the scene or a beat in it.
+pub async fn scene_statements(
+    state: &AppState,
+    node: NodeId,
+) -> Result<SceneStatementsProjection, BackendError> {
+    read(state, move |memory| memory.scene_statements(node)).await
+}
+
+/// Written scenes that a change to a fact would touch.
+pub async fn touched_scenes(
+    state: &AppState,
+    fact: u32,
+) -> Result<Vec<StoryTouchedScene>, BackendError> {
+    read(state, move |memory| {
+        match facts::by_number(memory.conn, fact)? {
+            Some(fact) => memory.touched_scenes(&fact),
+            None => Err(ReadError::Caller("That is no longer in the story.".into())),
+        }
+    })
+    .await
+}
+
+/// Put the writer's value in the place of a fact or a question.
+pub async fn change_fact(
+    state: &AppState,
+    command: CommandEnvelope<ChangeStoryFactCommand>,
+) -> Result<(), BackendError> {
+    write(state, move |conn| {
+        record::change_fact(conn, &command, now_ms())
+    })
+    .await?
+    .map_err(BackendError::bad_request)
+}
+
 pub async fn record_facts(
     state: &AppState,
     command: CommandEnvelope<RecordStoryFactsCommand>,

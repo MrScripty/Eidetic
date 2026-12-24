@@ -19,6 +19,7 @@ fn an_ai_fact_never_overrides_a_writers_and_becomes_a_question() {
             fact: fact.number,
             expected_event_id: fact.event_id,
             accept,
+            expected_against_event_id: None,
         })
     };
     let accept = answer(true);

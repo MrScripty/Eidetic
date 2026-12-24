@@ -16,6 +16,7 @@ operations to the desktop UI.
 | `affect.rs` | Affect command adapters. |
 | `context.rs` | Context influence command adapters. |
 | `object_script_story.rs` | Object, script, and story command adapters. |
+| `story_memory.rs` | The writer's answers, corrections, and scenes kept as they are. |
 
 ## Problem
 

@@ -195,6 +195,9 @@ pub struct AnswerStoryQuestionCommand {
     pub expected_event_id: ChangeEventId,
     /// Accepting makes the fact the writer's own, so it wins from its scene on.
     pub accept: bool,
+    /// The fact it disagrees with, as the writer read it beside the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_against_event_id: Option<ChangeEventId>,
 }
 
 /// Where a scene happens in the story, when that differs from the screen.

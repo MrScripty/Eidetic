@@ -374,6 +374,12 @@ pub struct ScriptImpactProjection {
     pub lineage_available: bool,
     pub needs_review: bool,
     pub causes: Vec<ScriptImpactCause>,
+    /// Changes to what the story holds true since this text was written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub story: Vec<super::StoryImpactCause>,
+    /// One opaque key for each open cause, to send when the scene still fits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fact_edit: Option<super::ScriptFactEditEvidence>,
 }
@@ -479,6 +485,8 @@ mod tests {
             lineage_available: true,
             needs_review: true,
             fact_edit: None,
+            story: Vec::new(),
+            review_keys: Vec::new(),
             causes: vec![ScriptImpactCause {
                 dependency_id: super::super::SemanticDependencyId::new("generation.input").unwrap(),
                 input: super::super::SemanticDependencyEndpoint::ScriptBlock {

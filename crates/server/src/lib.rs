@@ -88,6 +88,7 @@ pub(crate) mod script_impact_review;
 pub mod script_impact_review_service;
 pub mod script_import;
 pub(crate) mod script_recall_selection;
+pub mod script_scene_keep;
 mod script_scene_layout;
 mod script_scene_plan;
 pub(crate) mod script_scene_revise;

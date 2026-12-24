@@ -34,7 +34,7 @@ domain model in `eidetic-core`.
 | `scene_context_membership_service_tests.rs` | Native AppState range publication, backend generation-window capture, synthetic HTTP preview and explicit targeted acceptance. |
 | `script_generation_lineage.rs` | Atomic successful-generation records and existing semantic dependencies bound to consumed screenplay revisions. |
 | `script_generation_lineage_tests.rs` | A-to-B/unrelated-C, edits during generation, atomic rollback, replay, source deletion, refreshed and unavailable binding regressions. |
-| `script_impact_projection.rs` | Derived Needs review causes against the latest successful generation, retaining historical source excerpts after deletion. |
+| `script_impact_projection.rs` | Derived Needs review causes against the latest successful generation, retaining historical source excerpts after deletion. Only the writer's changes count, screenplay is compared by its elements, and a change that was undone is not a cause. Story memory's causes join the same list. |
 | `script_impact_review.rs` | Proven-cause capture, revision-bound propagation proposal recording and atomic targeted acceptance with refreshed lineage. |
 | `script_recall_selection.rs` | Explicit selected baseline supplementation via shared recall inside the proposal snapshot, expected source/name/path guards and bounded prompt merging. |
 | `script_recall_selection_tests.rs` | Far-peer selected/unselected prompt proof, empty compatibility, stale/ABA/deletion/temporal refusals, draft-independent canonical preservation, locks, placement and downstream impact. |
@@ -72,6 +72,7 @@ domain model in `eidetic-core`.
 | `script_import.rs`, `script_import_tests.rs` | Bounded Final Draft and Fountain import into a new project, one clip per scene. |
 | `script_scene_service.rs` | Host-neutral project-session admission for whole-scene saves. |
 | `script_scene_revise.rs`, `script_scene_revise_tests.rs` | One transaction and one history entry for every change to a scene, or for a scene that becomes two. |
+| `script_scene_keep.rs` | The writer's answer that a written scene still fits, kept until something else changes. |
 | `script_scene_plan.rs`, `script_scene_plan_tests.rs` | Compares a saved scene with its draft: which blocks change, and which words stay the AI's. |
 | `reference_service.rs` | Canonical reference list/upload/delete and source-bound asynchronous embedding publication. |
 | `embeddings.rs` | Transitional HTTP embedding adapter validating returned model, input index and finite nonzero vectors. |

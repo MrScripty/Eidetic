@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS script_locks (
 );
 CREATE INDEX IF NOT EXISTS idx_script_locks_span
     ON script_locks(span_id, id);
+
+-- The writer's word that a scene still fits what changed after it was written.
+CREATE TABLE IF NOT EXISTS script_scene_kept (
+    segment_id          TEXT PRIMARY KEY REFERENCES script_segments(id),
+    generation_event_id TEXT NOT NULL REFERENCES change_events(id),
+    seen_json           TEXT NOT NULL,
+    event_id            TEXT NOT NULL REFERENCES change_events(id)
+);
 "#;
 
 pub(crate) fn create_schema(conn: &Connection) -> Result<(), HistoryStoreError> {

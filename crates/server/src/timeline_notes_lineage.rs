@@ -248,7 +248,8 @@ pub(crate) fn input_cause(
     )?;
     let (current_revision_event_id, reason) = if live {
         let current = capture(conn, input.node_id)?;
-        if current == *input {
+        // A note that was changed back is the note that was read.
+        if current.notes == input.notes {
             return Ok(None);
         }
         (current.revision_event_id, ScriptImpactReason::Changed)

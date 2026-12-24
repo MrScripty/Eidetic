@@ -43,6 +43,7 @@ async fn the_app_sees_what_waits_for_the_writer_and_hears_of_changes() {
         fact: question.number,
         expected_event_id: question.event_id,
         accept: true,
+        expected_against_event_id: None,
     });
     service::answer_question(&state, answer).await.unwrap();
     let facts = service::scene_facts(&state, node(3)).await.unwrap();

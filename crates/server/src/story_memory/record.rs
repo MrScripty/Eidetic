@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::facts::{self, AddressParts, Fact, Select, address, opposite_address};
 use super::names::plain;
 use super::order::StoryOrder;
+use super::read::Memory;
 use super::render::fact_line;
 use crate::command_service_support::derived_command_uuid;
 use crate::history_store::{self, HistoryStoreError, RecordChangeOutcome};
@@ -271,7 +272,8 @@ pub(super) fn decide(
     });
 
     if let (Some(against), false) = (against, by_writer) {
-        if let Some(fact) = asked_before(tx, new.draft, &own_address, against.number)? {
+        let asked = asked_before(tx, new.draft, &own_address, against.number)?;
+        if let Some(fact) = asked.into_iter().next() {
             return Ok(FactOutcome::AskedWriter {
                 fact: Box::new(fact),
                 against: Box::new(against.clone()),
@@ -317,26 +319,29 @@ pub(super) fn decide(
     })
 }
 
-/// The same question about the same fact, still open or already turned down.
+/// The same question about the same fact, still open or already turned down,
+/// latest first.
 /// Asking again each time a scene is rewritten would wear the writer out.
 pub(super) fn asked_before(
     tx: &Connection,
     draft: &StoryFactDraft,
     address: &str,
     against: u32,
-) -> Result<Option<Fact>, HistoryStoreError> {
+) -> Result<Vec<Fact>, HistoryStoreError> {
     let asked = facts::list(
         tx,
         "f.disputes = ?1 AND (f.status = 'question' OR (f.status = 'retired' AND EXISTS (
             SELECT 1 FROM change_events e JOIN commands c ON c.id = e.command_id
             WHERE e.id = f.updated_event_id
-              AND c.payload_type = 'story_memory.answer_question')))
+              AND c.payload_type IN
+                ('story_memory.answer_question', 'story_memory.change_fact'))))
          ORDER BY f.number DESC",
         against,
     )?;
     Ok(asked
         .into_iter()
-        .find(|fact| fact.address == address && says_the_same(fact, draft)))
+        .filter(|fact| fact.address == address && says_the_same(fact, draft))
+        .collect())
 }
 
 /// Goals and ties between two people can both hold at once, so an old one is
@@ -758,13 +763,7 @@ pub(crate) fn revise_fact(
         format!("revise story fact F{}", payload.fact),
         created_at_ms,
     );
-    let new = NewFact {
-        id: fact_id(command.id, 0),
-        draft: &payload.replacement,
-        source: StoryFactSource::Writer,
-        origin: None,
-        replaces: Some(payload.fact),
-    };
+    let new = replacement(command.id, payload.fact, &payload.replacement);
     let mut decided = None;
     let outcome = history_store::record_change_with(
         conn,
@@ -789,6 +788,89 @@ pub(crate) fn revise_fact(
         None => replayed(conn, &new.id)?,
     };
     Ok((outcome, decided))
+}
+
+/// The writer's version of a fact, in the only change its command makes.
+fn replacement(command: CommandId, fact: u32, draft: &StoryFactDraft) -> NewFact<'_> {
+    NewFact {
+        id: fact_id(command, 0),
+        draft,
+        source: StoryFactSource::Writer,
+        origin: None,
+        replaces: Some(fact),
+    }
+}
+
+/// Put the writer's value in a fact's or question's place. The refusal is for
+/// the writer to read; any other failure means what they saw has changed.
+pub(crate) fn change_fact(
+    conn: &mut Connection,
+    command: &CommandEnvelope<ChangeStoryFactCommand>,
+    created_at_ms: u64,
+) -> Result<(RecordChangeOutcome, Result<(), String>), HistoryStoreError> {
+    super::create_schema(conn)?;
+    let payload = &command.payload;
+    let event = writer_event(
+        command.id,
+        format!("change story fact F{}", payload.fact),
+        created_at_ms,
+    );
+    let mut refusal = None;
+    let outcome = history_store::record_change_with(
+        conn,
+        command,
+        "story_memory.change_fact",
+        &event,
+        &[],
+        |tx| {
+            let fact = expect_unchanged(tx, payload.fact, payload.expected_event_id)?;
+            let mut refuse = |reason: String| {
+                refusal = Some(reason.clone());
+                HistoryStoreError::InvalidValue(reason)
+            };
+            let memory = Memory::load(tx)?;
+            let mut draft = memory
+                .with_value(&fact, &payload.value)
+                .map_err(&mut refuse)?;
+            let question = fact.status == StoryFactStatus::Question;
+            if says_the_same(&fact, &draft) {
+                return if question {
+                    accept(tx, &fact, &event)
+                } else {
+                    Err(refuse("It already says that.".into()))
+                };
+            }
+            set_status(tx, &fact, StoryFactStatus::Retired, None, &event, 0)?;
+            let established = match fact.disputes {
+                Some(number) if question => facts::by_number(tx, number)?,
+                _ => None,
+            };
+            if established.is_some_and(|established| {
+                established.status == StoryFactStatus::Current
+                    && says_the_same(&established, &draft)
+            }) {
+                // The same as keeping what the story had.
+                return Ok(());
+            }
+            // Naming its order says which of two values for one moment holds.
+            let from = draft.from_scene.and(fact.from_scene);
+            let order = next_order(
+                tx,
+                &address(&replacement(command.id, payload.fact, &draft).parts()),
+                from,
+            )?;
+            draft.from_order = Some(order.max(fact.from_order + 1));
+            let new = replacement(command.id, payload.fact, &draft);
+            match decide(tx, &memory.order, &new, None, &event, 1)? {
+                FactOutcome::Refused { reason } => Err(refuse(reason)),
+                _ => Ok(()),
+            }
+        },
+    );
+    match (outcome, refusal) {
+        (Err(_), Some(reason)) => Ok((RecordChangeOutcome::AlreadyRecorded, Err(reason))),
+        (outcome, _) => Ok((outcome?, Ok(()))),
+    }
 }
 
 pub(crate) fn retire_fact(
@@ -844,14 +926,27 @@ pub(crate) fn answer_question(
                     payload.fact
                 )));
             }
+            if let (Some(expected), Some(against)) =
+                (payload.expected_against_event_id, fact.disputes)
+                && stored(tx, against)?.event_id != expected
+            {
+                return Err(HistoryStoreError::InvalidValue(format!(
+                    "F{against} changed since it was read; reload and try again"
+                )));
+            }
             if payload.accept {
-                let order = next_order(tx, &fact.address, fact.from_scene)?;
-                set_status(tx, &fact, StoryFactStatus::Current, Some(order), &event, 0)
+                accept(tx, &fact, &event)
             } else {
                 set_status(tx, &fact, StoryFactStatus::Retired, None, &event, 0)
             }
         },
     )
+}
+
+/// An accepted question is the writer's own from its scene on.
+fn accept(tx: &Transaction<'_>, fact: &Fact, event: &ChangeEvent) -> Result<(), HistoryStoreError> {
+    let order = next_order(tx, &fact.address, fact.from_scene)?;
+    set_status(tx, fact, StoryFactStatus::Current, Some(order), event, 0)
 }
 
 pub(super) fn writer_event(id: CommandId, summary: String, created_at_ms: u64) -> ChangeEvent {

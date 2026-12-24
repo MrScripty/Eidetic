@@ -18,6 +18,7 @@ mod semantic_dependency;
 mod semantic_proposal;
 mod story_arc;
 mod story_memory;
+mod story_review;
 mod timeline_command;
 mod timeline_render;
 
@@ -128,6 +129,12 @@ pub use story_memory::{
     SceneMemoryInput, ScenePlan, SetStoryPlacementCommand, StoryFactDraft, StoryFactEvidence,
     StoryFactKind, StoryFactOrigin, StoryFactSource, StoryFactStamp, StoryFactStance,
     StoryFactStatus, StoryPlacement, StoryReliance,
+};
+pub use story_review::{
+    ChangeStoryFactCommand, KeepWrittenSceneCommand, STORY_HELD_BY_NO_ONE,
+    SceneStatementsProjection, StoryImpactCause, StoryQuestion, StoryQuestionListProjection,
+    StorySceneRef, StoryStatement, StoryStatementOrigin, StoryTouchReason, StoryTouchedScene,
+    StoryValueEdit,
 };
 pub use timeline_command::{
     ApplyTimelineChildCommand, ApplyTimelineChildrenCommand, CreateTimelineChildFromParentCommand,
