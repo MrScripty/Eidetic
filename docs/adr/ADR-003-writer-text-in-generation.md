@@ -30,8 +30,9 @@ The AI fills numbered gaps. Code assembles the scene.
   that changed, not the whole block. Accepting a reviewed AI replacement likewise
   leaves unchanged lines with their owner.
 - The writer's characters are never normalised, including surrounding whitespace.
-  Only AI gap text loses leading blank lines and trailing whitespace. A scene
-  without anchors is stored exactly as returned.
+  Only the AI's text loses leading blank lines and trailing whitespace, in a gap,
+  in a scene without anchors and in a proposed update. The page shows every saved
+  line break, so breaks a model puts around its answer would look like the writer's.
 - An answer is refused if a gap is missing, unclosed or out of order, if text lies
   outside the gaps, if a gap repeats an anchor, or if every gap is empty. The
   request is repeated once with the reason. A second refusal is reported and
