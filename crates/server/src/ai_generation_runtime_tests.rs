@@ -56,7 +56,7 @@ async fn empty_arc_description_fixture() -> (
             .user
             .contains(ENTERED_ARC_DESCRIPTION)
     );
-    persist_generated_script_block(
+    save_generated(
         fixture.path.clone(),
         fixture.node_id.0,
         "Synthetic saved screenplay without arc description.".into(),
@@ -97,6 +97,44 @@ async fn set_fixture_arc_description(
     )
     .await
     .unwrap();
+}
+
+/// Save a whole-scene answer the way a finished generation does, capturing the
+/// target now when the test does not need an older receipt.
+async fn save_generated(
+    path: PathBuf,
+    node_uuid: Uuid,
+    text: String,
+    mut inputs: GenerationInputs,
+) -> Result<String, String> {
+    if inputs.target_binding.is_none() {
+        inputs.target_binding = Some(captured_target(&path, node_uuid));
+    }
+    persist_generated_scene(path, node_uuid, vec![text], inputs).await
+}
+
+fn captured_target(
+    path: &std::path::Path,
+    node_uuid: Uuid,
+) -> eidetic_core::contracts::ScriptGenerationTarget {
+    let conn = crate::sqlite::open_write_connection(path).unwrap();
+    crate::script_store::create_schema(&conn).unwrap();
+    let node = timeline_node_store::load_node_ancestor_stack(&conn, NodeId(node_uuid))
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id.0 == node_uuid)
+        .unwrap();
+    crate::script_generation_target::capture(&conn, &node).unwrap()
+}
+
+fn generated_block(node_uuid: Uuid, text: &str) -> ScriptBlock {
+    ScriptBlock {
+        id: script_scene_layout::generated_block_id(NodeId(node_uuid)),
+        segment_id: script_scene_layout::segment_id(NodeId(node_uuid)),
+        block_kind: eidetic_core::contracts::ScriptBlockKind::Action,
+        text: text.into(),
+        sort_order: 0,
+    }
 }
 
 #[tokio::test]
@@ -210,7 +248,7 @@ async fn ancestor_notes_fixture() -> (Fixture, NodeId, NodeId) {
     assert!(!prompt.contains(UNCONSUMED_ACT_NOTES));
     // Explicitly synthetic output; use the existing canonical generation writer.
     // This qualifies prompt consumption and lineage, not model narrative quality.
-    persist_generated_script_block(
+    save_generated(
         fixture.path.clone(),
         fixture.node_id.0,
         "Synthetic screenplay: Mara conceals the witness.".into(),
@@ -354,7 +392,7 @@ async fn public_consumed_bible_name_edit_marks_saved_screenplay_for_review() {
             .user
             .contains("- Mara [character] (Mara)")
     );
-    persist_generated_script_block(
+    save_generated(
         fixture.path.clone(),
         fixture.node_id.0,
         "Synthetic screenplay starring Mara.".into(),
@@ -459,7 +497,7 @@ async fn public_relationship_edit_publishes_affected_review_from_original_genera
             .contains("Mara trusts Eli")
     );
     // Predefined synthetic output exercises the real runtime and command service.
-    finish_generation_stream(
+    let finished = finish_generation_stream(
         fixture.state.clone(),
         fixture.path.clone(),
         fixture.node_id.0,
@@ -481,6 +519,7 @@ async fn public_relationship_edit_publishes_affected_review_from_original_genera
         },
     )
     .await;
+    assert!(finished.is_ok());
     let before = script(&fixture);
     assert!(
         !before.payload.segments[0]
@@ -578,7 +617,7 @@ async fn independent_real_service_bible_fact_capture_output_and_manual_change_pu
             .contains("Mara carries red.")
     );
     // Predefined stream exercises canonical runtime persistence, not model quality.
-    finish_generation_stream(
+    let finished = finish_generation_stream(
         fixture.state.clone(),
         fixture.path.clone(),
         fixture.node_id.0,
@@ -600,6 +639,7 @@ async fn independent_real_service_bible_fact_capture_output_and_manual_change_pu
         },
     )
     .await;
+    assert!(finished.is_ok());
     assert!(
         !script(&fixture).payload.segments[0]
             .impact
@@ -657,7 +697,7 @@ async fn fixture() -> Fixture {
     crate::persistence::save_project(&project, &path, None)
         .await
         .unwrap();
-    persist_generated_script_block(
+    save_generated(
         path.clone(),
         node_id.0,
         "Previously approved screenplay".to_string(),
@@ -709,7 +749,7 @@ async fn assert_failed_stream(
     )
     .await;
     let mut events = fixture.state.events_tx.subscribe();
-    finish_generation_stream(
+    let finished = finish_generation_stream(
         fixture.state.clone(),
         fixture.path.clone(),
         fixture.node_id.0,
@@ -720,6 +760,7 @@ async fn assert_failed_stream(
         },
     )
     .await;
+    assert!(finished.is_ok());
 
     assert_eq!(
         script(&fixture),
@@ -833,7 +874,7 @@ async fn successful_persistence_keeps_captured_input_lineage_after_an_intervenin
             start_ms: 0,
             end_ms: 1000,
         },
-        "  Consumed A — 雨\n\n".into(),
+        generated_block(source_node, "  Consumed A — 雨\n\n"),
     )
     .unwrap();
     let mut conn = crate::sqlite::open_write_connection(&fixture.path).unwrap();
@@ -857,7 +898,7 @@ async fn successful_persistence_keeps_captured_input_lineage_after_an_intervenin
     )
     .unwrap();
     drop(conn);
-    persist_generated_script_block(
+    save_generated(
         fixture.path.clone(),
         fixture.node_id.0,
         "  B from captured A\n\n".into(),
@@ -891,5 +932,17 @@ async fn successful_persistence_keeps_captured_input_lineage_after_an_intervenin
         Some(captured.text.as_str())
     );
     let conn = crate::sqlite::open_write_connection(&fixture.path).unwrap();
-    assert_eq!(lineage_counts(&conn), (2, 2, 2));
+    // Two consumed screenplay revisions, plus the arc membership and notes that
+    // every captured target records.
+    assert_eq!(lineage_counts(&conn), (2, 4, 4));
+    for kind in ["script_block", "script_segment"] {
+        let consumed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM semantic_dependencies WHERE target_kind = ?1",
+                [kind],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(consumed, 1, "{kind}");
+    }
 }

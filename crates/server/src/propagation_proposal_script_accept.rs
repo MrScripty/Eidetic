@@ -13,6 +13,7 @@ use crate::script_store;
 pub(crate) fn script_block_target_for_proposal(
     conn: &rusqlite::Connection,
     proposal: &PropagationProposal,
+    write_id: uuid::Uuid,
 ) -> Result<AcceptedPropagationTarget, PropagationProposalStoreError> {
     let PropagationProposalTarget::ScriptBlock { block_id } = &proposal.target else {
         return Err(PropagationProposalStoreError::InvalidCommand(format!(
@@ -52,17 +53,20 @@ pub(crate) fn script_block_target_for_proposal(
     );
     script_document_command::validate_block_command(&command)?;
     script_document_command::validate_locked_spans(Some(&before), &command)?;
-    let block = script_document_command::command_block(&command);
-    let span = script_document_command::generated_span_for_block(
-        &block,
+    let spans = crate::script_span_ownership::respan(
+        block_projection,
+        &command.text,
         ScriptSpanProvenance::AiGenerated,
+        write_id,
     )?;
+    let old_spans = block_projection.spans.clone();
     let old_text = script_document_command::find_block_text(&before, &command.block_id);
     Ok(AcceptedPropagationTarget::ScriptBlock {
         document_exists: true,
         command,
         old_text,
-        span,
+        old_spans,
+        spans,
         before,
     })
 }

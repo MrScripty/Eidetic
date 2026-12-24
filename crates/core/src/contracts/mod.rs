@@ -84,13 +84,14 @@ pub use propagation_proposal::{
 };
 pub use script_document::{
     BibleContextScope, CreateScriptBlockCommand, EditScriptBlockCommand,
-    GenerateScriptBlockCommand, RemoveScriptBlockCommand, ScriptBlock, ScriptBlockId,
+    GenerateScriptBlockCommand, RemoveScriptBlockCommand, ScriptAnchor, ScriptBlock, ScriptBlockId,
     ScriptBlockKind, ScriptBlockProjection, ScriptContextBlock, ScriptContextScope,
     ScriptContractError, ScriptDocument, ScriptDocumentId, ScriptDocumentProjection,
-    ScriptGenerationTarget, ScriptImpactCause, ScriptImpactProjection, ScriptImpactReason,
-    ScriptLock, ScriptLockId, ScriptPatch, ScriptPatchId, ScriptSegment, ScriptSegmentId,
-    ScriptSegmentProjection, ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance,
-    SetScriptBlockCommand, SetScriptLockCommand,
+    ScriptGenerationScene, ScriptGenerationTarget, ScriptImpactCause, ScriptImpactProjection,
+    ScriptImpactReason, ScriptLock, ScriptLockId, ScriptPatch, ScriptPatchId,
+    ScriptSceneBlockReceipt, ScriptSegment, ScriptSegmentId, ScriptSegmentProjection,
+    ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance, SetScriptBlockCommand,
+    SetScriptLockCommand,
 };
 pub use script_fact_reconciliation::{
     RequestScriptFactProposalCommand, ScriptFactEditEvidence, ScriptFactField,

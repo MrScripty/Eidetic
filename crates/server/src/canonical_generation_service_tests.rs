@@ -19,7 +19,7 @@ use uuid::Uuid;
 const NOTES: &str = "Exact newly created scene notes — 雨";
 const A: &str = "Exact preceding authored scene A.\n\n";
 const B: &str = "Exact target human anchor B.\n\n";
-const OUTPUT: &str = "Synthetic immediate canonical scene B.\n\n";
+const OUTPUT: &str = "Synthetic immediate canonical scene B.";
 
 struct Fixture {
     state: AppState,
@@ -129,64 +129,118 @@ async fn fixture() -> Fixture {
     }
 }
 
-// Pause after reading the actual production request, before any response bytes.
-// The native test can mutate canonical state while external I/O is pending.
-fn delayed_provider() -> (
-    String,
-    tokio::sync::oneshot::Receiver<serde_json::Value>,
-    std::sync::mpsc::Sender<()>,
-    thread::JoinHandle<()>,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let (observed_tx, observed_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let worker = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        let mut request = Vec::new();
-        let mut buffer = [0; 4096];
-        let body = loop {
-            let count = socket.read(&mut buffer).unwrap();
-            assert_ne!(count, 0);
-            request.extend_from_slice(&buffer[..count]);
-            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
-                let header = String::from_utf8_lossy(&request[..end]).to_lowercase();
-                assert!(header.starts_with("post /v1/chat/completions http/1.1"));
-                let length: usize = header
-                    .lines()
-                    .find_map(|line| line.strip_prefix("content-length: "))
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                if request.len() >= end + 4 + length {
-                    break serde_json::from_slice(&request[end + 4..end + 4 + length]).unwrap();
-                }
-            }
-        };
-        observed_tx.send(body).unwrap();
-        release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        let frame = format!(
-            "data: {}\n\ndata: [DONE]\n\n",
-            serde_json::json!({"choices":[{"delta":{"content":OUTPUT}}]})
-        );
-        write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",frame.len(),frame).unwrap();
-    });
-    (url, observed_rx, release_tx, worker)
+/// An answer in the gap format, one text per gap.
+fn gaps(texts: &[&str]) -> String {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let gap = index + 1;
+            format!("[GAP {gap}]\n{text}\n[/GAP {gap}]\n")
+        })
+        .collect()
 }
 
-async fn start(
+/// Serves one synthetic answer per request. Each request is reported and then
+/// held until released, so tests can change saved state while it is pending.
+struct Provider {
+    url: String,
+    requests: tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>,
+    release: std::sync::mpsc::Sender<()>,
+    worker: thread::JoinHandle<()>,
+}
+
+impl Provider {
+    fn new(answers: Vec<String>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (observed, requests) = tokio::sync::mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            for answer in answers {
+                let (mut socket, _) = listener.accept().unwrap();
+                observed.send(read_request(&mut socket)).unwrap();
+                released.recv_timeout(Duration::from_secs(10)).unwrap();
+                // Split mid-label, as a real token stream may.
+                let frames: String = answer
+                    .chars()
+                    .collect::<Vec<_>>()
+                    .chunks(7)
+                    .map(|part| {
+                        let content: String = part.iter().collect();
+                        let delta = serde_json::json!({"choices":[{"delta":{"content":content}}]});
+                        format!("data: {delta}\n\n")
+                    })
+                    .chain(["data: [DONE]\n\n".into()])
+                    .collect();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{frames}",
+                    frames.len()
+                )
+                .unwrap();
+            }
+        });
+        Self {
+            url,
+            requests,
+            release,
+            worker,
+        }
+    }
+
+    /// The user message of the next request.
+    async fn next_prompt(&mut self) -> String {
+        let request = tokio::time::timeout(Duration::from_secs(10), self.requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(request["stream"], true);
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["role"] == "user")
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+}
+
+fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let count = socket.read(&mut buffer).unwrap();
+        assert_ne!(count, 0);
+        request.extend_from_slice(&buffer[..count]);
+        if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&request[..end]).to_lowercase();
+            assert!(header.starts_with("post /v1/chat/completions http/1.1"));
+            let length: usize = header
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
+            if request.len() >= end + 4 + length {
+                return serde_json::from_slice(&request[end + 4..end + 4 + length]).unwrap();
+            }
+        }
+    }
+}
+
+async fn begin(
     f: &Fixture,
-) -> (
-    std::sync::mpsc::Sender<()>,
-    thread::JoinHandle<()>,
-    tokio::sync::broadcast::Receiver<ServerEvent>,
-) {
-    let (url, observed, release, worker) = delayed_provider();
+    answers: Vec<String>,
+) -> (Provider, tokio::sync::broadcast::Receiver<ServerEvent>) {
+    let provider = Provider::new(answers);
     *f.state.ai_config.lock() = AiConfig {
-        base_url: url,
+        base_url: provider.url.clone(),
         model: "synthetic-fixture-model".into(),
         ..AiConfig::default()
     };
@@ -200,24 +254,64 @@ async fn start(
     )
     .await
     .unwrap();
-    let request = tokio::time::timeout(Duration::from_secs(10), observed)
-        .await
-        .unwrap()
-        .unwrap();
-    let user = request["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|message| message["role"] == "user")
-        .unwrap()["content"]
-        .as_str()
-        .unwrap();
+    (provider, events)
+}
+
+async fn start(
+    f: &Fixture,
+) -> (
+    std::sync::mpsc::Sender<()>,
+    thread::JoinHandle<()>,
+    tokio::sync::broadcast::Receiver<ServerEvent>,
+) {
+    let (mut provider, events) = begin(f, vec![gaps(&[OUTPUT, ""])]).await;
+    let user = provider.next_prompt().await;
     assert!(
         user.contains(NOTES) && user.contains(A) && user.contains(B),
         "actual request must use canonical selected notes and exact saved anchors"
     );
-    assert_eq!(request["stream"], true);
-    (release, worker, events)
+    (provider.release, provider.worker, events)
+}
+
+/// Generation has fully ended, including the follow-up recap attempt.
+async fn settled(f: &Fixture) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while f.state.generating.lock().contains(&f.node.0) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+fn target_blocks(f: &Fixture) -> Vec<ScriptBlockProjection> {
+    document(f)
+        .segments
+        .into_iter()
+        .find(|segment| {
+            segment.segment.source_node_id.as_deref() == Some(f.node.0.to_string().as_str())
+        })
+        .unwrap()
+        .blocks
+}
+
+fn texts(blocks: &[ScriptBlockProjection]) -> Vec<&str> {
+    blocks.iter().map(|b| b.block.text.as_str()).collect()
+}
+
+async fn edit(f: &Fixture, block: &ScriptBlockProjection, text: &str) {
+    command_service::edit_script_block(
+        &f.state,
+        CommandEnvelope::new(EditScriptBlockCommand {
+            block_kind: None,
+            document_id: ScriptDocumentId::new("script.document.main").unwrap(),
+            block_id: block.block.id.clone(),
+            expected_revision_event_id: block.revision_event_id.unwrap(),
+            text: text.into(),
+        }),
+    )
+    .await
+    .unwrap();
 }
 
 async fn terminal(
@@ -560,16 +654,28 @@ async fn delayed_regeneration_refuses_a_saved_human_edit_and_canonical_preview_s
             .user
             .contains("Exact human screenplay saved during delayed generation.\n\n")
     );
-    let refused = start_generation(
-        &f.state,
-        AiGenerateRequest {
-            node_id: f.node.0,
-            story_time_ms: None,
-        },
+    settled(&f).await;
+
+    // A new generation writes around both of the writer's passages.
+    let (mut provider, mut events) = begin(
+        &f,
+        vec![gaps(&["", "Synthetic bridge.", "Synthetic ending."])],
     )
-    .await
-    .unwrap_err();
-    assert!(refused.to_string().contains("manually edited"));
+    .await;
+    let user = provider.next_prompt().await;
+    assert!(user.contains("Exact human screenplay saved during delayed generation.\n\n"));
+    provider.release.send(()).unwrap();
+    terminal(&f, &mut events).await.unwrap();
+    provider.worker.join().unwrap();
+    assert_eq!(
+        texts(&target_blocks(&f)),
+        [
+            "Exact human screenplay saved during delayed generation.\n\n",
+            "Synthetic bridge.",
+            B,
+            "Synthetic ending.",
+        ]
+    );
     f.state.shutdown_tasks_async().await;
 }
 
@@ -725,4 +831,151 @@ async fn autosave_interleaving_after_public_edit_signature_read_preserves_manual
             .any(|block| block.block.text == manual)
     );
     assert!(preview.user.contains(manual));
+}
+
+#[tokio::test]
+async fn generation_fills_the_gaps_around_the_writers_lines_and_can_be_repeated() {
+    let f = fixture().await;
+    let written = target_blocks(&f);
+    let (mut provider, mut events) =
+        begin(&f, vec![gaps(&["The lamp\nflickers.", "Rain answers."])]).await;
+    let user = provider.next_prompt().await;
+    assert_eq!(
+        user.matches(B.trim()).count(),
+        1,
+        "the writer's line is an anchor only, never also ordinary context"
+    );
+    provider.release.send(()).unwrap();
+    let mut preview = String::new();
+    loop {
+        match events.recv().await.unwrap() {
+            ServerEvent::GenerationProgress { token, .. } => preview.push_str(&token),
+            ServerEvent::GenerationComplete { .. } => break,
+            ServerEvent::GenerationError { error, .. } => panic!("{error}"),
+            _ => {}
+        }
+    }
+    provider.worker.join().unwrap();
+    assert_eq!(preview, format!("The lamp\nflickers.\n{B}Rain answers.\n"));
+
+    let first = target_blocks(&f);
+    assert_eq!(texts(&first), ["The lamp\nflickers.", B, "Rain answers."]);
+    assert_eq!(first[1].block.id, written[0].block.id);
+    assert_eq!(first[1].spans, written[0].spans);
+    assert_eq!(first[1].revision_event_id, written[0].revision_event_id);
+    for ai in [&first[0], &first[2]] {
+        assert_eq!(ai.spans[0].provenance, ScriptSpanProvenance::AiGenerated);
+    }
+    settled(&f).await;
+
+    // The writer rewrites one AI line, then generates again.
+    edit(&f, &first[0], "The lamp\ndies.").await;
+    let edited = target_blocks(&f);
+    let (mut provider, mut events) = begin(
+        &f,
+        vec![gaps(&["A new opening.", "A new middle.", "A new end."])],
+    )
+    .await;
+    let user = provider.next_prompt().await;
+    assert!(user.contains("dies.") && !user.contains("Rain answers."));
+    provider.release.send(()).unwrap();
+    terminal(&f, &mut events).await.unwrap();
+    provider.worker.join().unwrap();
+    let second = target_blocks(&f);
+    assert_eq!(
+        texts(&second),
+        ["A new opening.\ndies.", "A new middle.", B, "A new end."]
+    );
+    let user_span = |blocks: &[ScriptBlockProjection]| {
+        let span = blocks[0]
+            .spans
+            .iter()
+            .find(|span| span.provenance == ScriptSpanProvenance::UserEdited)
+            .unwrap();
+        let text = &blocks[0].block.text[span.start_byte as usize..span.end_byte as usize];
+        (span.id.clone(), text.to_owned())
+    };
+    assert_eq!(user_span(&second), user_span(&edited));
+    assert_eq!(user_span(&second).1, "dies.");
+    f.state.shutdown_tasks_async().await;
+}
+
+#[tokio::test]
+async fn an_answer_that_repeats_the_writers_line_is_retried_once_and_then_saved() {
+    let f = fixture().await;
+    let (mut provider, mut events) = begin(
+        &f,
+        vec![
+            gaps(&["A draft.", &format!("{B}More.")]),
+            gaps(&["A draft.", "More."]),
+        ],
+    )
+    .await;
+    let first = provider.next_prompt().await;
+    provider.release.send(()).unwrap();
+    let second = provider.next_prompt().await;
+    assert!(second.starts_with(&first) && second.contains("gap 2 repeats your passage 1"));
+    assert_eq!(history_count(&f), 0, "a refused answer is never saved");
+    provider.release.send(()).unwrap();
+    terminal(&f, &mut events).await.unwrap();
+    provider.worker.join().unwrap();
+    assert_eq!(texts(&target_blocks(&f)), ["A draft.", B, "More."]);
+    assert_eq!(history_count(&f), 1);
+    f.state.shutdown_tasks_async().await;
+}
+
+#[tokio::test]
+async fn two_unusable_answers_leave_the_screenplay_unchanged_and_generation_available() {
+    let f = fixture().await;
+    let before = document(&f);
+    let truncated = "[GAP 1]\nA draft.\n[/GAP 1]\n[GAP 2]\nCut off".to_string();
+    let (mut provider, mut events) = begin(&f, vec![truncated, "Plain prose.".into()]).await;
+    for _ in 0..2 {
+        provider.next_prompt().await;
+        provider.release.send(()).unwrap();
+    }
+    let error = terminal(&f, &mut events).await.unwrap_err();
+    assert!(
+        error.contains("Nothing was saved") && error.contains("generate again"),
+        "{error}"
+    );
+    provider.worker.join().unwrap();
+    settled(&f).await;
+    assert_eq!(document(&f), before);
+    assert_eq!(history_count(&f), 0);
+
+    let (release, worker, mut events) = start(&f).await;
+    release.send(()).unwrap();
+    terminal(&f, &mut events).await.unwrap();
+    worker.join().unwrap();
+    f.state.shutdown_tasks_async().await;
+}
+
+#[tokio::test]
+async fn a_retry_is_not_requested_for_a_scene_the_writer_has_changed() {
+    let f = fixture().await;
+    let (mut provider, mut events) = begin(&f, vec!["Plain prose.".into()]).await;
+    provider.next_prompt().await;
+    edit(&f, &target_blocks(&f)[0], "A newer line.").await;
+    let before = document(&f);
+    provider.release.send(()).unwrap();
+    let error = terminal(&f, &mut events).await.unwrap_err();
+    assert!(error.contains("generation target changed"), "{error}");
+    provider.worker.join().unwrap();
+    assert_eq!(document(&f), before);
+    f.state.shutdown_tasks_async().await;
+}
+
+#[tokio::test]
+async fn stopping_during_a_generation_saves_nothing() {
+    let f = fixture().await;
+    let before = document(&f);
+    let (mut provider, _events) = begin(&f, vec![gaps(&["A draft.", ""])]).await;
+    provider.next_prompt().await;
+    f.state.shutdown_tasks_async().await;
+    provider.release.send(()).unwrap();
+    // The aborted client may already have closed the socket.
+    let _ = provider.worker.join();
+    assert_eq!(document(&f), before);
+    assert_eq!(history_count(&f), 0);
 }
