@@ -31,32 +31,31 @@ instead of a local warning.
 
 ## External Pumas Dependency
 
-`eidetic-server` depends on `pumas-library` through a workspace path dependency:
+`eidetic-server` depends on `pumas-library` from a Pumas release tag, declared
+once in the workspace manifest:
 
 ```toml
-pumas-library = { path = "../../ai-systems/Pumas-Library/rust/crates/pumas-core" }
+pumas-library = { git = "https://github.com/MrScripty/Pumas-Library.git", tag = "v0.9.0" }
 ```
 
-The path is intentional while Pumas is developed as a sibling owned repository,
-but it must be reproducible for CI and new developer machines.
+Cargo fetches it like any other dependency, so no sibling checkout or setup
+script is needed. `Cargo.lock` records the exact commit behind the tag, so
+builds stay on that commit even if the tag is moved.
 
-Use the preparation script before running Cargo commands on a machine that does
-not already have the sibling checkout:
+To move to a newer release, change the tag, run `cargo update pumas-library`,
+and run the ONNX download gate (`scripts/check-onnx-no-download.py`) with the
+normal test suite. Pumas and Eidetic share one linked SQLite, so `rusqlite`
+must stay on the version line that the Pumas release uses.
 
-```bash
-EIDETIC_FETCH_PUMAS=1 scripts/prepare-pumas-dependency.sh
+To build against a local Pumas checkout, add an override to an uncommitted
+`.cargo/config.toml`:
+
+```toml
+[patch."https://github.com/MrScripty/Pumas-Library.git"]
+pumas-library = { path = "/path/to/Pumas-Library/rust/crates/pumas-core" }
 ```
 
-Default source contract:
-
-- Repository: `https://github.com/MrScripty/Pumas-Library.git`
-- Revision: `a94fd92021f27fdeedb6e2de6e01c41c250ef576`
-- Required package: `pumas-library`
-- Required local path: `../../ai-systems/Pumas-Library/rust/crates/pumas-core`
-
-Override the source with `EIDETIC_PUMAS_LIBRARY_REPOSITORY`,
-`EIDETIC_PUMAS_LIBRARY_REF`, or `EIDETIC_PUMAS_LIBRARY_ROOT` when CI uses a
-private mirror or an already provisioned checkout.
+The override changes `Cargo.lock`; do not commit that change.
 
 ## Tracked Exceptions
 
@@ -65,9 +64,6 @@ private mirror or an already provisioned checkout.
   crates such as `serde`, `syn`, `bitflags`, and graphics stack dependencies.
   Consolidation should happen during dependency upgrade work, not as incidental
   feature work.
-- Pumas remains a path dependency until the sibling repository has an agreed
-  publication or git-dependency contract. CI must provision the exact expected
-  checkout before running Cargo.
 - `cookie 0.6.0` remains a low-severity finding through SvelteKit's declared
   `^0.6.0` dependency. The static desktop deployment has no Node HTTP cookie
   serializer or server load/form endpoints; application input does not supply

@@ -37,9 +37,6 @@ run_optional_tool() {
 
 mkdir -p "$OUTPUT_DIR"
 
-log "checking external Pumas dependency"
-"$PROJECT_ROOT/scripts/prepare-pumas-dependency.sh"
-
 log "checking Rust security advisories"
 run_optional_tool cargo-audit "cargo install cargo-audit --locked" cargo audit
 

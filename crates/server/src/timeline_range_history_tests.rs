@@ -319,7 +319,10 @@ async fn wal_reader_cannot_promote_a_validated_snapshot_after_another_writer_com
         timeline_node_store::upsert_nodes_in_transaction(&tx, &project.timeline.nodes).unwrap_err();
     match error {
         history_store::HistoryStoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => {
-            assert_eq!(error.extended_code, rusqlite::ffi::SQLITE_BUSY_SNAPSHOT);
+            assert_eq!(
+                error.extended_code.get(),
+                rusqlite::ffi::SQLITE_BUSY_SNAPSHOT
+            );
         }
         error => panic!("expected WAL snapshot conflict, got {error}"),
     }
