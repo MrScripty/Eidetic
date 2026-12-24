@@ -14,9 +14,8 @@ domain model in `eidetic-core`.
 | `persistence.rs` | SQLite project persistence and project listing. |
 | `project_service.rs` | Host-neutral project lifecycle, with outgoing document persistence and committed source snapshots for Save As. |
 | `ai_service.rs` | Host-neutral AI status, config, context-preview, and child-plan generation behavior consumed by Tauri commands. |
-| `context_stack_projection.rs` | Shared timeline/agent read of exact saved screenplay, recorded summaries and revision clock in one snapshot. |
+| `context_stack_projection.rs` | Timeline read of exact saved screenplay, recorded summaries and revision clock in one snapshot. |
 | `context_stack_projection_tests.rs` | Bounded evidence, read-only preservation, context/text ABA versioning, known empty, WAL snapshot and explicit targeted acceptance. |
-| `agent_screenplay_context_tests.rs` | Actual structured tool loop with explicitly synthetic provider, exact manual receipts, preserved historical results and missing-target failure. |
 | `ai_script_context.rs` | Canonical screenplay evidence for shared preview/generation context, carrying exact block and segment write identities. |
 | `script_generation_target.rs` | Canonical generation target receipts and transaction-local node/output revision and manual-content validation. |
 | `script_generation_target_tests.rs` | Target/output ABA, retime/delete/locks, manual append, forged custody, rollback and replay regressions. |
@@ -60,10 +59,6 @@ domain model in `eidetic-core`.
 | `affect_service.rs` | Host-neutral affect command/projection behavior over backend-owned affect storage. |
 | `model_service.rs` | Host-neutral Pumas model-list behavior consumed by Tauri commands. |
 | `model_endpoint_resolver.rs` | Backend-owned llama.cpp OpenAI endpoint policy and Pumas runtime-profile resolution for live provider workflows. |
-| `agent_structured_tool_provider.rs` | Provider-independent structured JSON tool loop for text-only model providers. |
-| `agent_workflow_harness.rs` | Bounded agent execution with persisted intent, terminal outcomes and cooperative cancellation. |
-| `agent_workflow_harness_tests.rs` | Provider, manifest, executor, cancellation and exact-budget lifecycle regressions against SQLite history. |
-| `agent_premise_workflow.rs` | First premise graph-context workflow slice over backend graph reads, reviewable proposals, and harness history. |
 | `export_service.rs` | Host-neutral PDF export behavior consumed by Tauri commands. |
 | `reference_service.rs` | Canonical reference list/upload/delete and source-bound asynchronous embedding publication. |
 | `embeddings.rs` | Transitional HTTP embedding adapter validating returned model, input index and finite nonzero vectors. |
@@ -330,25 +325,17 @@ Saved-project listings read modification metadata from project.db, so editing an
   Only successful EOF with nonempty text can reach the success path. Successful
   empty EOF remains the distinct "AI produced no output" outcome. This does not
   qualify project-switch custody, successful persistence atomicity or live models.
-- Agent intent is recorded before tool execution. Failed or cancelled runs have
-  terminal history; failures never trigger automatic tool retries. Cooperative
-  cancellation does not roll back commands already committed. If persistence
-  itself fails at a terminal call, result or run write, the harness preserves the
-  typed execution outcome alongside the persistence error. A cancelled execution
-  stays Cancelled when its run can still be recorded; it does not become Failed
-  because a call/result write failed. No failed persistence write is retried.
 - New backend behavior must be added behind service APIs before being exposed
   through Tauri adapters.
 - Saved project compatibility is preserved across persistence changes.
 - Realtime document state and structural project state stay synchronized on load/save boundaries.
 
-- Timeline and agent context-stack consumers share context_stack_projection.rs:
+- The timeline reads its context stack through context_stack_projection.rs:
   canonical node hierarchy, latest recorded summaries, existing bounded screenplay
   selection and relevant revision clock are read in one SQLite snapshot. Reads
-  never rewrite authored content or summaries. Agent graph-context manifests expose
-  the existing read_context_stack tool; persisted results retain actual evidence.
-  AgentRunHistoryProjection has one definition beside its existing store and is
-  re-exported by the service without changing the public API or wire shape.
+  never rewrite authored content or summaries.
+- Earlier versions could save agent runs, tool calls and graph proposals. Nothing
+  writes them now. Their tables stay in old projects and their history still reads.
 
 ## Revisit Triggers
 - Another persistence backend is introduced.
@@ -602,8 +589,7 @@ and the projection clock within one SQLite read snapshot. Snapshot metadata and
 assertion writes retain separate clocks; unknown fictional time withholds timed
 values and conflicts refuse the read. Whole field records may be omitted to fit
 32 KiB; oversized identity/path evidence refuses instead of cutting qualifiers.
-`bible_recall_service.rs` and `ReadBibleRecall` expose this same read to desktop
-and scoped agent workflows without changing generation context, canonical text,
+`bible_recall_service.rs` exposes this same read to the desktop without changing generation context, canonical text,
 proposals or semantic dependencies. Regression fixtures cover >205 entities,
 typed direction/cycles/bounds, temporal source custody, deletion and WAL atomicity.
 The temporal resolver additionally returns the exact selected assertion identity;

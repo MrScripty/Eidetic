@@ -120,33 +120,4 @@ mod tests {
             .is_err()
         );
     }
-    #[test]
-    fn agent_read_kind_respects_the_smaller_of_recall_and_workflow_limits() {
-        use crate::contracts::{AgentToolArguments, AgentToolBudget, AgentToolKind};
-        let mut query: BibleRecallRequest =
-            serde_json::from_str(r#"{"anchor_node_id":"Mara"}"#).unwrap();
-        let budget = AgentToolBudget {
-            max_graph_read_limit: 2,
-            ..AgentToolBudget::default()
-        };
-        assert!(
-            AgentToolArguments::ReadBibleRecall {
-                query: query.clone()
-            }
-            .validate(&budget)
-            .is_err()
-        );
-        query.neighbor_limit = 2;
-        let read = AgentToolArguments::ReadBibleRecall {
-            query: query.clone(),
-        };
-        assert_eq!(read.kind(), AgentToolKind::GraphRead);
-        assert!(read.validate(&budget).is_ok());
-        query.neighbor_limit = 9;
-        assert!(
-            AgentToolArguments::ReadBibleRecall { query }
-                .validate(&AgentToolBudget::default())
-                .is_err()
-        );
-    }
 }

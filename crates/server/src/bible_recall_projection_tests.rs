@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_workflow_harness::AgentWorkflowToolExecutor;
 use crate::bible_graph_command as command;
 use eidetic_core::timeline::node::NodeId;
 
@@ -166,20 +165,6 @@ fn exact_one_hop_reaches_beyond_prefix_without_filler_or_generation_changes() {
     );
     assert!(result.payload.relationships_untimed);
     assert_eq!(result.payload.omitted_neighbors, 0);
-    let request = AgentToolRequest {
-        tool_name: AgentToolName::new("read_bible_recall").unwrap(),
-        arguments: AgentToolArguments::ReadBibleRecall { query: query() },
-    };
-    let output = crate::agent_graph_tools::AgentGraphReadTools::new(&conn)
-        .execute_tool(&request)
-        .unwrap();
-    let AgentToolResultPayload::Text { text } = output else {
-        panic!("text evidence");
-    };
-    assert_eq!(
-        serde_json::from_str::<ProjectionEnvelope<BibleRecallProjection>>(&text).unwrap(),
-        result
-    );
     assert_eq!(counts(&conn), before_counts);
     assert_eq!(
         crate::ai_context_projection::load_ai_bible_context_projection(&conn, target, None)

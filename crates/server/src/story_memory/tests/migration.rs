@@ -87,6 +87,34 @@ async fn a_project_saved_before_story_memory_opens_and_is_updated_by_its_next_sa
          DROP TABLE story_script_rows;",
     )
     .unwrap();
+    // It may also hold runs and proposals from the first agent design.
+    conn.execute_batch(
+        r#"INSERT INTO commands VALUES ('00000000-0000-4000-8000-000000000002', 'agent_workflow.record_run', '{}', 1);
+         INSERT INTO change_events VALUES
+            ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'agent_workflow', 'old run', 1);
+         CREATE TABLE agent_runs (id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL);
+         CREATE TABLE graph_proposals (id TEXT PRIMARY KEY, target_json TEXT NOT NULL);
+         INSERT INTO agent_runs VALUES ('run', 'workflow.premise');
+         INSERT INTO graph_proposals VALUES ('proposal', '{}');"#,
+    )
+    .unwrap();
+    for (index, kind) in [
+        "agent_run",
+        "agent_tool_call",
+        "agent_tool_result",
+        "graph_proposal",
+    ]
+    .iter()
+    .enumerate()
+    {
+        conn.execute(
+            "INSERT INTO object_revisions
+                (id, object_kind, object_id, change_event_id, sort_order, operation)
+             VALUES (?1, ?2, 'x', '00000000-0000-4000-8000-000000000001', ?3, 'create')",
+            params![Uuid::new_v4().to_string(), kind, index as i64],
+        )
+        .unwrap();
+    }
     drop(conn);
     let (loaded, _) = crate::persistence::load_project(&path).await.unwrap();
     crate::persistence::save_project(&loaded, &path, None)
@@ -95,4 +123,23 @@ async fn a_project_saved_before_story_memory_opens_and_is_updated_by_its_next_sa
     let conn = crate::sqlite::open_write_connection(&path).unwrap();
     let order = StoryOrder::load(&conn).unwrap();
     assert!(order.by_node(&scene_id).is_some());
+
+    let review =
+        crate::change_review_projection::load_change_review_projection_envelope(&conn).unwrap();
+    let old = review
+        .payload
+        .changes
+        .iter()
+        .find(|change| change.event.summary == "old run")
+        .unwrap();
+    assert_eq!(old.event.kind, ChangeEventKind::AgentWorkflow);
+    assert_eq!(old.revisions.len(), 4);
+    let kept: u32 = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM agent_runs) + (SELECT count(*) FROM graph_proposals)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 2);
 }

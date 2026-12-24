@@ -8,7 +8,6 @@ mod bible_render_graph;
 mod bible_render_graph_filter;
 mod change_review;
 mod context_influence;
-mod graph_proposal;
 mod propagation_proposal;
 mod script_document;
 mod script_fact_reconciliation;
@@ -32,13 +31,7 @@ pub use affect::{
     CreateAffectProposalCommand, DeleteAffectValueCommand, EmotionalIntensity, MoodLabel,
     RecordAffectDependencyCommand, RejectAffectProposalCommand, SetAffectValueCommand, Valence,
 };
-pub use agent_workflow::{
-    AgentProposalMode, AgentRun, AgentRunId, AgentRunStatus, AgentToolArguments, AgentToolBudget,
-    AgentToolCall, AgentToolCallId, AgentToolCallStatus, AgentToolDefinition, AgentToolKind,
-    AgentToolManifest, AgentToolName, AgentToolRequest, AgentToolResult, AgentToolResultPayload,
-    AgentToolResultStatus, AgentWorkflowContractError, AgentWorkflowDefinition, AgentWorkflowId,
-    AgentWorkflowIntent, AgentWorkflowPolicy,
-};
+pub use agent_workflow::{AgentWorkflowId, EmptyWorkflowId};
 pub use ai_context::{
     AiBibleContextEdge, AiBibleContextField, AiBibleContextFieldRef, AiBibleContextNode,
     AiBibleContextProjection, AiBibleContextSnapshot, BibleFieldInput, BibleNodeNameInput,
@@ -82,10 +75,6 @@ pub use context_influence::{
     ContextInfluenceKind, ContextInfluenceProjection, ContextInfluenceProjectionRequest,
     ContextInfluenceProvenance, ContextInfluenceRecord, ContextLayerRole, ContextStackLayer,
     ContextStackProjection, ContextStackProjectionRequest, RecordContextEvaluationCommand,
-};
-pub use graph_proposal::{
-    CreateGraphProposalCommand, GraphProposal, GraphProposalAction, GraphProposalContractError,
-    GraphProposalId, GraphProposalListProjection, GraphProposalTarget,
 };
 pub use propagation_proposal::{
     AcceptPropagationProposalCommand, CreatePropagationProposalCommand, PropagationProposal,
@@ -232,6 +221,8 @@ pub enum ObjectKind {
     Projection,
     ContextEvaluation,
     ContextInfluence,
+    /// Written by earlier versions, and still read in old histories, as are the
+    /// tool call and result kinds below.
     GraphProposal,
     AffectDependency,
     AffectProposal,
