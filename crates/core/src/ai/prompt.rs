@@ -47,6 +47,10 @@ pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<Gene
     let time_budget_ms = target_node.time_range.duration_ms();
 
     Ok(GenerateRequest {
+        arc_description_applicability: None,
+        timeline_title_inputs: None,
+        ancestor_notes_inputs: None,
+        arc_inputs: None,
         target_node,
         tagged_arcs,
         ancestor_chain,
@@ -57,7 +61,14 @@ pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<Gene
         style_notes: None,
         rag_context: vec![],
         bible_context: None,
+        bible_node_name_inputs: None,
+        bible_relationship_inputs: None,
+        bible_inputs: None,
+        bible_context_scope: None,
+        script_context_scope: None,
+        generation_target: None,
         affect_context: None,
+        script_context: None,
     })
 }
 
@@ -104,6 +115,7 @@ pub fn build_generate_children_request(
         episode_structure,
         bible_context: None,
         affect_context: None,
+        script_context: None,
     })
 }
 

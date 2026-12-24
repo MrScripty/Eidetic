@@ -12,8 +12,10 @@ This directory contains the top-level shell components that partition the Eideti
 | `AiStatusIndicator.svelte`           | Floating AI connection status indicator positioned by the shell.                                                                             |
 | `AppToolbar.svelte`                  | Focused top toolbar surface for shell-level save/export commands.                                                                            |
 | `AppWorkspace.svelte`                | Focused central workspace switcher for script, graph, and split layouts.                                                                     |
+| `AppWorkspace.creationLifetime.ssr.test.ts` | Fresh Script/Graph/Split consumer renders, late acknowledgement failure and project-session isolation using actual controllers with native invoke fixtures. |
 | `BottomTimelineStack.svelte`         | Fixed-height bottom region that keeps the timeline anchored to the window bottom and conditionally stacks the character timeline beneath it. |
 | `GraphRendererWindowControls.svelte` | Projection-only launch/focus/close/status controls for the floating Bevy bible graph renderer window.                                        |
+| `GraphSelectionDetail.ssr.test.ts` | Read-only saved screenplay evidence, recorded summary distinction, exact revision custody and unavailable/empty/mismatched target rendering. |
 | `GraphSelectionDetail.svelte`        | Right-panel detail projection for selected graph edges, influence paths, context layers, and neighborhoods.                                  |
 | `GraphRightInspector.svelte`         | Right inspector owner that selects between node detail and graph selection detail projections.                                               |
 | `graphSelectionDetails.ts`           | Pure adapter from bounded bible render graph projections plus transient selection into inspectable detail rows.                              |
@@ -33,6 +35,8 @@ The app shell has to coordinate multiple panels with different layout rules. The
 - The bottom timeline panel must keep a fixed height based on shared timeline geometry.
 - The upper workspace must remain scrollable/resizable without pushing the timeline off the window edge.
 - Layout code already lives in large Svelte components, so new shell behavior should stay isolated where possible.
+- Timeline shortcut continuations use the keyboard adapter's editor-session
+  ownership check before publishing errors into the active shell.
 
 ## Decision
 
@@ -43,12 +47,24 @@ Keep the main composition in `AppShell.svelte` but isolate the bottom timeline s
 - Leaving the timeline directly in `AppShell.svelte` with more inline sizing logic: rejected because `AppShell.svelte` already exceeds the decomposition review threshold.
 - Letting the timeline continue to consume remaining flex height: rejected because it makes the bottom editing surface unstable across window sizes.
 
+Project cards format backend Unix-second timestamps, retain compatibility with ISO dates, and display Unknown date when metadata is unavailable.
+
 ## Invariants
+- Workspace modes remain freely navigable while a screenplay creation save is
+  pending or uncertain. Project-session owners retain creation and per-block edit drafts/submissions
+  when the Script panel is absent; returning Script renders its exact retry.
+  Fresh-consumer SSR regressions qualify this state lifetime, not graphical
+  navigation or native transport execution.
 
 - The timeline stack is the bottom-most shell region whenever a project is open.
 - Fixed-height timeline sizing is derived from shared constants, not component-local literals.
 - The user-selected main timeline height is preserved across window resize; viewport changes may clamp the rendered height temporarily but do not overwrite the preferred value.
 - The upper workspace gets leftover vertical space after the timeline stack claims its budget.
+
+- Context-layer detail displays saved screenplay from the existing context-stack
+  projection alongside a labelled recorded summary, preserving exact whitespace.
+  Evidence is shown only for its captured target; unknown and known empty reads
+  stay distinct. The panel neither writes text nor accepts a generated replacement.
 
 ## Revisit Triggers
 

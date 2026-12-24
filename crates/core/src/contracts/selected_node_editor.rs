@@ -39,6 +39,16 @@ pub struct SelectedNodeEditorNode {
     pub beat_type: Option<BeatType>,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range_read: Option<super::TimelineNodeRangeRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_read: Option<super::TimelineNodeNameRead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_read: Option<super::TimelineNotesInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_read: Option<super::TimelineArcMembershipInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_read: Option<super::TimelineSiblingOrderRead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,6 +147,11 @@ impl From<&StoryNode> for SelectedNodeEditorNode {
             content_status: node.content.status,
             beat_type: node.beat_type.clone(),
             locked: node.locked,
+            range_read: None,
+            name_read: None,
+            notes_read: None,
+            arc_read: None,
+            order_read: None,
         }
     }
 }

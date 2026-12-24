@@ -1,9 +1,10 @@
 use eidetic_core::Project;
 use eidetic_core::contracts::{
-    ChangeEvent, ChangeEventKind, CommandEnvelope, CreateTimelineNodeCommand,
+    ChangeEvent, ChangeEventId, ChangeEventKind, CommandEnvelope, CreateTimelineNodeCommand,
     CreateTimelineRelationshipCommand, DeleteTimelineRelationshipCommand, FieldDelta, FieldValue,
     ObjectKind, ObjectRevision, RevisionOperation, SetTimelineNodeLockCommand,
-    SetTimelineNodeNotesCommand, SetTimelineNodeRangeCommand,
+    SetTimelineNodeNameCommand, SetTimelineNodeNotesCommand, SetTimelineNodeRangeCommand,
+    TimelineNodeNameRead,
 };
 use eidetic_core::timeline::node::{ContentStatus, StoryLevel, StoryNode};
 use eidetic_core::timeline::timing::TimeRange;
@@ -16,6 +17,76 @@ use crate::timeline_command_history_codec::{
 };
 use crate::timeline_node_store;
 use crate::timeline_relationship_store;
+
+pub(crate) fn record_set_timeline_node_name_history(
+    conn: &mut Connection,
+    project: &Project,
+    command: &CommandEnvelope<SetTimelineNodeNameCommand>,
+    created_at_ms: u64,
+) -> Result<RecordChangeOutcome, TimelineCommandError> {
+    if let Some(outcome) =
+        history_store::check_recorded_command(conn, command, "timeline.node_name")?
+    {
+        return Ok(outcome);
+    }
+    let name = &command.payload.name;
+    if name.trim().is_empty() || name.chars().count() > 1024 || name.chars().any(|c| c.is_control())
+    {
+        return Err(crate::history_store::HistoryStoreError::InvalidValue(
+            "Enter a title of 1–1024 characters without control characters".into(),
+        )
+        .into());
+    }
+    let node = project.timeline.node(command.payload.node_id)?;
+    let event = ChangeEvent::new(
+        command.id,
+        ChangeEventKind::UserEdit,
+        format!("rename timeline node {}", node.name),
+    )
+    .with_created_at_ms(created_at_ms);
+    let revision = ObjectRevision::new(
+        ObjectKind::TimelineNode,
+        node.id.0.to_string(),
+        event.id,
+        RevisionOperation::Update,
+    )
+    .with_field(FieldDelta::new(
+        "name",
+        Some(FieldValue::Text(node.name.clone())),
+        Some(FieldValue::Text(name.clone())),
+    ));
+    let mut next = project.timeline.clone();
+    next.node_mut(node.id)?.name = name.clone();
+    Ok(history_store::record_change_with(
+        conn,
+        command,
+        "timeline.node_name",
+        &event,
+        &[revision],
+        |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
+            let current = TimelineNodeNameRead {
+                name: node.name.clone(),
+                revision_event_id: timeline_node_store::latest_name_event(
+                    tx,
+                    node.id,
+                    Some(event.id),
+                )?,
+            };
+            if current != command.payload.expected {
+                return Err(history_store::HistoryStoreError::InvalidValue(
+                    "title changed; reload the current title before saving".into(),
+                ));
+            }
+            if node.name == *name {
+                return Err(history_store::HistoryStoreError::InvalidValue(
+                    "title is unchanged".into(),
+                ));
+            }
+            timeline_node_store::upsert_nodes_in_transaction(tx, &next.nodes)
+        },
+    )?)
+}
 
 pub(crate) fn record_set_timeline_node_range_history(
     conn: &mut Connection,
@@ -42,31 +113,74 @@ pub(crate) fn record_set_timeline_node_range_history(
         format!("set timeline node range {}", node.name),
     )
     .with_created_at_ms(created_at_ms);
-    let revision = ObjectRevision::new(
-        ObjectKind::TimelineNode,
-        command.payload.node_id.0.to_string(),
-        event.id,
-        RevisionOperation::Update,
-    )
-    .with_field(FieldDelta::new(
-        "start_ms",
-        Some(FieldValue::Integer(node.time_range.start_ms as i64)),
-        Some(FieldValue::Integer(command.payload.start_ms as i64)),
-    ))
-    .with_field(FieldDelta::new(
-        "end_ms",
-        Some(FieldValue::Integer(node.time_range.end_ms as i64)),
-        Some(FieldValue::Integer(command.payload.end_ms as i64)),
-    ));
+    let mut revisions = vec![range_revision(node, next_timeline.node(node.id)?, event.id)];
+    let mut placement_ranges = Vec::new();
+    if node.time_range != next_timeline.node(node.id)?.time_range {
+        placement_ranges.push((node.id, next_timeline.node(node.id)?.time_range));
+    }
+    let mut descendants = project.timeline.descendants_of(node.id);
+    descendants.sort_unstable_by_key(|descendant| descendant.id.0);
+    for old in descendants {
+        let new = next_timeline.node(old.id)?;
+        if old.time_range != new.time_range {
+            revisions.push(range_revision(old, new, event.id));
+            placement_ranges.push((new.id, new.time_range));
+        }
+    }
 
+    crate::script_store::create_schema(conn)?;
     Ok(history_store::record_change_with(
         conn,
         command,
         "timeline.node_range",
         &event,
-        &[revision],
-        |tx| timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes),
+        &revisions,
+        |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
+            if let Some(expected) = &command.payload.expected {
+                let current = eidetic_core::contracts::TimelineNodeRangeRead {
+                    start_ms: node.time_range.start_ms,
+                    end_ms: node.time_range.end_ms,
+                    node_revision_event_id: timeline_node_store::latest_node_event(
+                        tx,
+                        node.id,
+                        Some(event.id),
+                    )?,
+                };
+                if current != *expected {
+                    return Err(history_store::HistoryStoreError::InvalidValue(
+                        "placement changed; read current placement before applying".into(),
+                    ));
+                }
+            }
+            timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes)?;
+            crate::timeline_script_placement::sync_in_transaction(
+                tx,
+                &placement_ranges,
+                event.id,
+                revisions.len(),
+            )
+        },
     )?)
+}
+
+fn range_revision(old: &StoryNode, new: &StoryNode, event_id: ChangeEventId) -> ObjectRevision {
+    ObjectRevision::new(
+        ObjectKind::TimelineNode,
+        old.id.0.to_string(),
+        event_id,
+        RevisionOperation::Update,
+    )
+    .with_field(FieldDelta::new(
+        "start_ms",
+        Some(FieldValue::Integer(old.time_range.start_ms as i64)),
+        Some(FieldValue::Integer(new.time_range.start_ms as i64)),
+    ))
+    .with_field(FieldDelta::new(
+        "end_ms",
+        Some(FieldValue::Integer(old.time_range.end_ms as i64)),
+        Some(FieldValue::Integer(new.time_range.end_ms as i64)),
+    ))
 }
 
 pub(crate) fn record_set_timeline_node_lock_history(
@@ -108,7 +222,10 @@ pub(crate) fn record_set_timeline_node_lock_history(
         "timeline.node_lock",
         &event,
         &[revision],
-        |tx| timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes),
+        |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
+            timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes)
+        },
     )?)
 }
 
@@ -167,7 +284,29 @@ pub(crate) fn record_set_timeline_node_notes_history(
         "timeline.node_notes",
         &event,
         &[revision],
-        |tx| timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes),
+        |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
+            if let Some(expected) = &command.payload.expected {
+                let current =
+                    crate::timeline_notes_lineage::capture_excluding(tx, node.id, Some(event.id))?;
+                if expected != &current {
+                    return Err(crate::history_store::HistoryStoreError::InvalidValue(
+                        "Notes changed since this draft was read; keep the draft and read current Notes".into(),
+                    ));
+                }
+                if node.locked {
+                    return Err(crate::history_store::HistoryStoreError::InvalidValue(
+                        "Notes are locked".into(),
+                    ));
+                }
+                if command.payload.notes == current.notes {
+                    return Err(crate::history_store::HistoryStoreError::InvalidValue(
+                        "Notes are unchanged".into(),
+                    ));
+                }
+            }
+            timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes)
+        },
     )?)
 }
 
@@ -247,7 +386,10 @@ pub(crate) fn record_create_timeline_relationship_history(
         "timeline.relationship_create",
         &event,
         &[revision],
-        |tx| timeline_relationship_store::upsert_relationship_in_transaction(tx, &relationship),
+        |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
+            timeline_relationship_store::upsert_relationship_in_transaction(tx, &relationship)
+        },
     )?)
 }
 
@@ -311,6 +453,7 @@ pub(crate) fn record_delete_timeline_relationship_history(
         &event,
         &[revision],
         |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
             timeline_relationship_store::delete_relationship_in_transaction(
                 tx,
                 command.payload.relationship_id,
@@ -419,6 +562,7 @@ pub(crate) fn record_create_timeline_node_history(
         &event,
         &[revision],
         |tx| {
+            crate::timeline_command_guard::validate_current_timeline(tx, &project.timeline)?;
             timeline_node_store::upsert_nodes_in_transaction(tx, &next_timeline.nodes)?;
             timeline_node_store::replace_node_arcs_in_transaction(tx, &next_timeline.node_arcs)
         },
@@ -485,3 +629,15 @@ fn validate_create_timeline_node(
 
     Ok(range)
 }
+
+#[cfg(test)]
+#[path = "timeline_range_history_tests.rs"]
+mod range_tests;
+
+#[cfg(test)]
+#[path = "timeline_title_command_tests.rs"]
+mod title_tests;
+
+#[cfg(test)]
+#[path = "timeline_notes_draft_command_tests.rs"]
+mod timeline_notes_draft_command_tests;

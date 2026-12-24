@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use eidetic_core::Project;
-use eidetic_core::ai::backend::{ChildPlan, ChildPlanId, ChildProposal, GenerateChildrenRequest};
-use eidetic_core::ai::prompt::{build_generate_children_request, build_generate_request};
+use eidetic_core::ai::prompt::build_generate_request;
 use eidetic_core::contracts::{
     AffectProjection, AffectTarget, AiBibleContextProjection, ProjectionEnvelope,
 };
@@ -10,9 +9,15 @@ use eidetic_core::timeline::node::NodeId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[cfg(test)]
+#[path = "manual_script_workflow_tests.rs"]
+mod manual_script_workflow_tests;
+
+pub use crate::child_plan_generation::generate_children;
+
 use crate::ai_backends::Backend;
 use crate::backend_error::BackendError;
-use crate::prompt_format::{build_chat_prompt, build_decompose_prompt};
+use crate::prompt_format::build_chat_prompt;
 use crate::state::{AiConfig, AppState, BackendType};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +48,8 @@ pub struct AiContextPreview {
 #[derive(Debug, Clone, Deserialize)]
 pub struct AiGenerateChildrenRequest {
     pub node_id: Uuid,
+    #[serde(default)]
+    pub story_time_ms: Option<u64>,
 }
 
 pub async fn get_ai_status(state: &AppState) -> AiStatus {
@@ -71,70 +78,26 @@ pub async fn preview_ai_context(
     state: &AppState,
     node_uuid: Uuid,
 ) -> Result<AiContextPreview, BackendError> {
+    preview_ai_context_at_story_time(state, node_uuid, None).await
+}
+
+pub async fn preview_ai_context_at_story_time(
+    state: &AppState,
+    node_uuid: Uuid,
+    story_time_ms: Option<u64>,
+) -> Result<AiContextPreview, BackendError> {
     let node_id = NodeId(node_uuid);
     let (project, project_path) = active_sqlite_project(state).await?;
     let mut request = build_generate_request(&project, node_id)
         .map_err(|error| BackendError::BadRequest(error.to_string()))?;
-    attach_ai_generation_context(&mut request, project_path, node_id).await?;
+    attach_ai_generation_context_at_story_time(&mut request, project_path, node_id, story_time_ms)
+        .await?;
     let prompt = build_chat_prompt(&request);
 
     Ok(AiContextPreview {
         system: prompt.system,
         user: prompt.user,
     })
-}
-
-pub async fn generate_children(
-    state: &AppState,
-    body: AiGenerateChildrenRequest,
-) -> Result<ChildPlan, BackendError> {
-    let node_id = NodeId(body.node_id);
-    let (mut request, project_path) = {
-        let (project, project_path) = active_sqlite_project(state).await?;
-        let node = project
-            .timeline
-            .node(node_id)
-            .map_err(|_| BackendError::not_found(format!("node not found: {}", body.node_id)))?;
-        if node.content.notes.trim().is_empty() {
-            return Err(BackendError::bad_request("node has no notes"));
-        }
-
-        let request = build_generate_children_request(&project, node_id)
-            .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        (request, project_path)
-    };
-    attach_ai_generation_context_to_children(&mut request, project_path, node_id).await?;
-
-    let config = state.ai_config.lock().clone();
-    let backend = Backend::from_config(&config);
-    let prompt = build_decompose_prompt(&request);
-    let json_text = backend
-        .generate_json(&prompt, &config)
-        .await
-        .map_err(|error| {
-            tracing::error!(
-                "Child decomposition failed for node {}: {error}",
-                body.node_id
-            );
-            BackendError::internal(error.to_string())
-        })?;
-
-    let children = parse_child_proposals(&json_text, body.node_id)?;
-    let plan = ChildPlan {
-        id: ChildPlanId::new(format!("child_plan.{}", Uuid::new_v4()))
-            .expect("generated child plan ids are non-empty"),
-        parent_node_id: node_id,
-        target_child_level: request.target_child_level,
-        children,
-    };
-    let mut conn = state
-        .project_database
-        .open_active_write_connection()
-        .map_err(|error| BackendError::internal(error.to_string()))?;
-    crate::child_plan_store::record_child_plan(&mut conn, &plan, 0)
-        .map_err(|error| BackendError::internal(error.to_string()))?;
-
-    Ok(plan)
 }
 
 pub fn update_ai_config(state: &AppState, update: AiConfigUpdate) -> AiConfig {
@@ -180,21 +143,148 @@ pub(crate) async fn attach_ai_generation_context(
     path: PathBuf,
     node_id: NodeId,
 ) -> Result<(), BackendError> {
-    request.bible_context = Some(load_ai_bible_context_projection(path.clone(), node_id).await?);
+    attach_ai_generation_context_at_story_time(request, path, node_id, None).await
+}
+
+pub(crate) async fn attach_ai_generation_context_at_story_time(
+    request: &mut eidetic_core::ai::backend::GenerateRequest,
+    path: PathBuf,
+    node_id: NodeId,
+    story_time_ms: Option<u64>,
+) -> Result<(), BackendError> {
+    let range = request.target_node.time_range;
+    let script_path = path.clone();
+    let expected_node = request.target_node.clone();
+    let expected_ancestors = request.ancestor_chain.clone();
+    let mut script_request = request.clone();
+    let (
+        script_request,
+        scope,
+        target,
+        arcs,
+        arc_inputs,
+        ancestor_notes,
+        arc_description_applicability,
+        titles,
+    ) = tokio::task::spawn_blocking(move || {
+        let conn = crate::sqlite::open_write_connection(&script_path)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        crate::script_store::create_schema(&conn)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let target = crate::script_generation_target::capture(&tx, &expected_node)
+            .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        let ancestor_notes =
+            crate::ancestor_notes_lineage::capture_generation(&tx, node_id, &expected_ancestors)
+                .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        let blocks = crate::ai_script_context::load_script_context(
+            &tx,
+            node_id,
+            range.start_ms,
+            range.end_ms,
+        )
+        .map_err(|error| BackendError::internal(error.to_string()))?;
+        let scope = crate::script_context_scope::capture(
+            &tx,
+            node_id,
+            range.start_ms,
+            range.end_ms,
+            &blocks,
+        )
+        .map_err(|error| BackendError::internal(error.to_string()))?;
+        // Capture only names retained by the actual canonical prompt transform.
+        // Legacy recaps are removed here, so their titles were never consumed.
+        crate::ai_script_context::attach_script_context(&mut script_request, blocks);
+        let supplied_titles = crate::timeline_title_lineage::supplied_titles(&script_request)
+            .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        let titles = crate::timeline_title_lineage::capture_generation(&tx, &supplied_titles)
+            .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        let (arcs, arc_inputs) = crate::story_arc_lineage::capture(&tx, node_id, &[])
+            .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        let arc_description_applicability =
+            crate::arc_description_applicability::capture(&tx, node_id, &arc_inputs)
+                .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        Ok::<_, BackendError>((
+            script_request,
+            scope,
+            target,
+            arcs,
+            arc_inputs,
+            ancestor_notes,
+            arc_description_applicability,
+            titles,
+        ))
+    })
+    .await
+    .map_err(|error| BackendError::internal(format!("script context task failed: {error}")))??;
+    *request = script_request;
+    request.tagged_arcs = arcs;
+    request.arc_inputs = Some(arc_inputs);
+    request.arc_description_applicability = Some(arc_description_applicability);
+    request.script_context_scope = Some(scope);
+    request.generation_target = Some(target);
+    request.ancestor_notes_inputs = Some(ancestor_notes);
+    request.timeline_title_inputs = Some(titles);
+    let (
+        bible_context,
+        bible_inputs,
+        bible_context_scope,
+        bible_relationship_inputs,
+        bible_node_name_inputs,
+    ) = load_ai_bible_context_projection(path.clone(), node_id, story_time_ms).await?;
+    request.bible_context = Some(bible_context);
+    request.bible_inputs = Some(bible_inputs);
+    request.bible_node_name_inputs = Some(bible_node_name_inputs);
+    request.bible_relationship_inputs = Some(bible_relationship_inputs);
+    request.bible_context_scope = Some(bible_context_scope);
     request.affect_context = Some(load_ai_affect_projection(path, node_id).await?);
     Ok(())
 }
 
-async fn load_ai_bible_context_projection(
+pub(crate) async fn load_ai_bible_context_projection(
     path: PathBuf,
     node_id: NodeId,
-) -> Result<ProjectionEnvelope<AiBibleContextProjection>, BackendError> {
+    story_time_ms: Option<u64>,
+) -> Result<
+    (
+        ProjectionEnvelope<AiBibleContextProjection>,
+        Vec<eidetic_core::contracts::BibleFieldInput>,
+        eidetic_core::contracts::BibleContextScope,
+        Vec<eidetic_core::contracts::BibleRelationshipInput>,
+        Vec<eidetic_core::contracts::BibleNodeNameInput>,
+    ),
+    BackendError,
+> {
     tokio::task::spawn_blocking(move || {
         let conn = crate::sqlite::open_write_connection(&path).map_err(|error| {
             BackendError::Internal(format!("open AI bible context database failed: {error}"))
         })?;
-        crate::ai_context_projection::load_ai_bible_context_projection(&conn, node_id)
-            .map_err(|error| BackendError::Internal(error.to_string()))
+        crate::bible_graph_store::create_schema(&conn)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let context = crate::ai_context_projection::load_ai_bible_context_projection(
+            &tx,
+            node_id,
+            story_time_ms,
+        )
+        .map_err(|error| BackendError::internal(error.to_string()))?;
+        let inputs = crate::bible_field_lineage::capture(&tx, &context.payload)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let names = crate::bible_node_name_lineage::capture(&tx, &context.payload)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let relationships = crate::bible_relationship_lineage::capture(&tx, &context.payload)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        let scope = crate::bible_context_scope::capture(&tx, node_id, &inputs)
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+        Ok((context, inputs, scope, relationships, names))
     })
     .await
     .map_err(|error| {
@@ -202,17 +292,7 @@ async fn load_ai_bible_context_projection(
     })?
 }
 
-async fn attach_ai_generation_context_to_children(
-    request: &mut GenerateChildrenRequest,
-    path: PathBuf,
-    node_id: NodeId,
-) -> Result<(), BackendError> {
-    request.bible_context = Some(load_ai_bible_context_projection(path.clone(), node_id).await?);
-    request.affect_context = Some(load_ai_affect_projection(path, node_id).await?);
-    Ok(())
-}
-
-async fn load_ai_affect_projection(
+pub(crate) async fn load_ai_affect_projection(
     path: PathBuf,
     node_id: NodeId,
 ) -> Result<ProjectionEnvelope<AffectProjection>, BackendError> {
@@ -227,47 +307,6 @@ async fn load_ai_affect_projection(
     .map_err(|error| {
         BackendError::Internal(format!("AI affect context projection task failed: {error}"))
     })?
-}
-
-fn parse_child_proposals(
-    json_text: &str,
-    node_id: Uuid,
-) -> Result<Vec<ChildProposal>, BackendError> {
-    match serde_json::from_str::<Vec<ChildProposal>>(json_text) {
-        Ok(children) => Ok(children),
-        Err(_) => parse_wrapped_or_single_child_proposal(json_text, node_id),
-    }
-}
-
-fn parse_wrapped_or_single_child_proposal(
-    json_text: &str,
-    node_id: Uuid,
-) -> Result<Vec<ChildProposal>, BackendError> {
-    #[derive(Deserialize)]
-    struct Wrapped {
-        #[serde(
-            alias = "acts",
-            alias = "beats",
-            alias = "children",
-            alias = "sequences",
-            alias = "scenes"
-        )]
-        items: Vec<ChildProposal>,
-    }
-    match serde_json::from_str::<Wrapped>(json_text) {
-        Ok(wrapped) => Ok(wrapped.items),
-        Err(_) => match serde_json::from_str::<ChildProposal>(json_text) {
-            Ok(single) => Ok(vec![single]),
-            Err(error) => {
-                tracing::warn!(
-                    "Failed to parse child plan JSON for node {node_id}: {error}\nRaw: {json_text}"
-                );
-                Err(BackendError::bad_request(format!(
-                    "failed to parse AI response: {error}"
-                )))
-            }
-        },
-    }
 }
 
 fn display_model(config: &AiConfig, detected_model: &str) -> String {
@@ -335,6 +374,7 @@ mod tests {
             &state,
             AiGenerateChildrenRequest {
                 node_id: Uuid::new_v4(),
+                story_time_ms: None,
             },
         )
         .await

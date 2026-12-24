@@ -1,3 +1,10 @@
+import type { TimelineNotesInput } from './propagationProposalTypes.js';
+import type {
+  TimelineSiblingOrderRead,
+  TimelineArcMembershipInput,
+  TimelineNodeNameRead,
+  TimelineNodeRangeRead,
+} from './timelineCommandTypes.js';
 import type { BeatType, ContentStatus, NodeId, StoryLevel } from './timelineTypes.js';
 
 export interface SelectedNodeEditorProjection {
@@ -23,6 +30,11 @@ export interface SelectedNodeEditorNode {
   content_status: ContentStatus;
   beat_type?: BeatType | null;
   locked: boolean;
+  range_read?: TimelineNodeRangeRead | null;
+  name_read?: TimelineNodeNameRead | null;
+  order_read?: TimelineSiblingOrderRead | null;
+  arc_read?: TimelineArcMembershipInput | null;
+  notes_read?: TimelineNotesInput | null;
 }
 
 export interface SelectedNodeEditorSummary {

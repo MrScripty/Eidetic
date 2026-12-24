@@ -1,4 +1,5 @@
 import type {
+  BibleGraphEdgeLabelCommandResponse,
   BibleGraphNodeCommandResponse,
   BibleGraphNodeId,
   BibleGraphNodeListCommandResponse,
@@ -8,6 +9,7 @@ import type {
   DeleteBibleGraphNodeCommand,
   EnsureCanonicalBibleRootsCommand,
   SetBibleGraphEdgeCommand,
+  SetBibleGraphEdgeLabelCommand,
   SetBibleGraphFieldCommand,
   SetBibleGraphNodeNameCommand,
   SetBibleGraphSnapshotFieldCommand,
@@ -33,6 +35,7 @@ import type {
 } from './contextInfluenceTypes.js';
 import type {
   AcceptPropagationProposalCommand,
+  RequestScriptImpactProposalCommand,
   CreatePropagationProposalCommand,
   PropagationProposalCommandResponse,
   RejectPropagationProposalCommand,
@@ -40,7 +43,10 @@ import type {
 } from './propagationProposalTypes.js';
 import type {
   ScriptDocumentCommandResponse,
+  CreateScriptBlockCommand,
   SetScriptBlockCommand,
+  EditScriptBlockCommand,
+  RemoveScriptBlockCommand,
   SetScriptLockCommand,
 } from './scriptTypes.js';
 import type {
@@ -69,6 +75,9 @@ export {
   setTimelinePlayhead,
   setTimelineNodeLock,
   setTimelineNodeNotes,
+  reorderTimelineSibling,
+  setTimelineNodeArcs,
+  setTimelineNodeName,
   setTimelineNodeRange,
   splitTimelineNode,
 } from './timelineCommandApi.js';
@@ -214,6 +223,16 @@ export function setBibleGraphEdge(
   return invokeDesktop<BibleGraphNodeCommandResponse>('command_bible_graph_edge', { command });
 }
 
+export function setBibleGraphEdgeLabel(
+  payload: SetBibleGraphEdgeLabelCommand,
+  commandId = createCommandId(),
+): Promise<BibleGraphEdgeLabelCommandResponse> {
+  const command: CommandEnvelope<SetBibleGraphEdgeLabelCommand> = { id: commandId, payload };
+  return invokeDesktop<BibleGraphEdgeLabelCommandResponse>('command_bible_graph_edge_label', {
+    command,
+  });
+}
+
 export function deleteBibleGraphEdge(
   payload: DeleteBibleGraphEdgeCommand,
   commandId = createCommandId(),
@@ -329,6 +348,18 @@ export function createPropagationProposal(
   });
 }
 
+export function requestScriptImpactProposal(
+  payload: RequestScriptImpactProposalCommand,
+  commandId?: string,
+): Promise<PropagationProposalCommandResponse> {
+  return invokeDesktop<PropagationProposalCommandResponse>(
+    'command_script_impact_proposal_preview',
+    {
+      command: { id: commandId ?? createCommandId(), payload },
+    },
+  );
+}
+
 export function rejectPropagationProposal(
   payload: RejectPropagationProposalCommand,
   commandId = createCommandId(),
@@ -395,6 +426,22 @@ export function setScriptLock(
   return invokeDesktop<ScriptDocumentCommandResponse>('command_script_lock', { command });
 }
 
+export function removeScriptBlock(
+  payload: RemoveScriptBlockCommand,
+  commandId = createCommandId(),
+): Promise<ScriptDocumentCommandResponse> {
+  const command: CommandEnvelope<RemoveScriptBlockCommand> = { id: commandId, payload };
+  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_remove', { command });
+}
+
+export function editScriptBlock(
+  payload: EditScriptBlockCommand,
+  commandId = createCommandId(),
+): Promise<ScriptDocumentCommandResponse> {
+  const command: CommandEnvelope<EditScriptBlockCommand> = { id: commandId, payload };
+  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_edit', { command });
+}
+
 export function createStoryArc(
   payload: CreateStoryArcCommand,
   commandId = createCommandId(),
@@ -429,4 +476,21 @@ export function deleteStoryArc(
   };
 
   return invokeDesktop<StoryArcCommandResponse>('command_story_delete', { command });
+}
+
+export function createScriptBlock(
+  payload: CreateScriptBlockCommand,
+  commandId = createCommandId(),
+): Promise<ScriptDocumentCommandResponse> {
+  const command: CommandEnvelope<CreateScriptBlockCommand> = { id: commandId, payload };
+  return invokeDesktop<ScriptDocumentCommandResponse>('command_script_block_create', { command });
+}
+
+export function requestScriptFactProposal(
+  payload: import('./scriptFactTypes.js').RequestScriptFactProposalCommand,
+  commandId?: string,
+): Promise<PropagationProposalCommandResponse> {
+  return invokeDesktop<PropagationProposalCommandResponse>('command_script_fact_proposal_analyze', {
+    command: { id: commandId ?? createCommandId(), payload },
+  });
 }

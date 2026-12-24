@@ -1,7 +1,8 @@
 use eidetic_core::contracts::{
-    CommandEnvelope, CommandId, CreateStoryArcCommand, DeleteStoryArcCommand, ProjectionEnvelope,
-    ScriptDocumentProjection, SetObjectFieldCommand, SetScriptBlockCommand, SetScriptLockCommand,
-    SetStoryArcMetadataCommand, StoryArcListProjection,
+    CommandEnvelope, CommandId, CreateStoryArcCommand, DeleteStoryArcCommand,
+    EditScriptBlockCommand, ProjectionEnvelope, ScriptDocumentProjection, SetObjectFieldCommand,
+    SetScriptBlockCommand, SetScriptLockCommand, SetStoryArcMetadataCommand,
+    StoryArcListProjection,
 };
 use eidetic_core::story::arc::ArcId;
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,12 @@ use crate::story_arc_command::{self, StoryArcCommandError};
 use crate::story_arc_store;
 
 pub use crate::command_service_bible::{
-    BibleGraphNodeCommandResponse, BibleGraphNodeListCommandResponse,
-    BibleGraphRootsCommandResponse, CreateBibleGraphNodeRequestCommand,
-    SetBibleGraphEdgeRequestCommand, SetBibleGraphSnapshotFieldRequestCommand,
-    create_bible_graph_node, create_connected_bible_graph_node, delete_bible_graph_edge,
-    delete_bible_graph_node, ensure_canonical_bible_roots, set_bible_graph_edge,
+    BibleGraphEdgeLabelCommandResponse, BibleGraphNodeCommandResponse,
+    BibleGraphNodeListCommandResponse, BibleGraphRootsCommandResponse,
+    CreateBibleGraphNodeRequestCommand, SetBibleGraphEdgeRequestCommand,
+    SetBibleGraphSnapshotFieldRequestCommand, create_bible_graph_node,
+    create_connected_bible_graph_node, delete_bible_graph_edge, delete_bible_graph_node,
+    ensure_canonical_bible_roots, set_bible_graph_edge, set_bible_graph_edge_label,
     set_bible_graph_field, set_bible_graph_node_name, set_bible_graph_node_text,
     set_bible_graph_snapshot_field,
 };
@@ -40,7 +42,8 @@ pub use crate::command_service_timeline::{
     create_timeline_child_from_parent, create_timeline_child_from_parent_core_command,
     create_timeline_node, create_timeline_node_from_core_command, create_timeline_relationship,
     create_timeline_relationship_from_core_command, delete_timeline_node,
-    delete_timeline_relationship, set_timeline_node_lock, set_timeline_node_notes,
+    delete_timeline_relationship, reorder_timeline_sibling, set_timeline_node_arcs,
+    set_timeline_node_lock, set_timeline_node_name, set_timeline_node_notes,
     set_timeline_node_range, split_timeline_node, split_timeline_node_from_core_command,
 };
 
@@ -129,6 +132,149 @@ pub async fn set_script_block(
         })??;
 
     let _ = state.events_tx.send(ServerEvent::ScriptChanged);
+    Ok(response)
+}
+
+pub async fn create_script_block(
+    state: &AppState,
+    command: CommandEnvelope<eidetic_core::contracts::CreateScriptBlockCommand>,
+) -> Result<ScriptDocumentCommandResponse, BackendError> {
+    // Capture the request's project before waiting; a queued draft must never
+    // be rebound to whichever project becomes active while it waits.
+    let (path, session_id) = {
+        let active = state.project.lock();
+        active.as_ref().ok_or_else(BackendError::no_project)?;
+        let path = state
+            .project_database
+            .active_path()
+            .ok_or_else(BackendError::no_project)?;
+        (path, *state.project_session_id.lock())
+    };
+    let session = state.project_session_gate.clone().lock_owned().await;
+    if *state.project_session_id.lock() != session_id {
+        return Err(BackendError::conflict(
+            "active project changed before screenplay creation",
+        ));
+    }
+    let worker = state.clone();
+    crate::state::complete_project_session_work(state, session, async move {
+        let response = tokio::task::spawn_blocking(move || {
+            let mut conn = crate::sqlite::open_write_connection(&path)
+                .map_err(|error| BackendError::internal(error.to_string()))?;
+            let created_at_ms = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| BackendError::internal(error.to_string()))?
+                    .as_millis(),
+            )
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+            let (outcome, projection) = crate::script_block_create::apply_create_script_block(
+                &mut conn,
+                &command,
+                created_at_ms,
+            )
+            .map_err(map_script_document_error)?;
+            Ok::<_, BackendError>(ScriptDocumentCommandResponse {
+                outcome,
+                projection,
+            })
+        })
+        .await
+        .map_err(|error| {
+            BackendError::internal(format!("screenplay creation task failed: {error}"))
+        })??;
+        if response.outcome == RecordChangeOutcome::Recorded {
+            let _ = worker.events_tx.send(ServerEvent::ScriptChanged);
+        }
+        Ok(response)
+    })
+    .await
+}
+
+pub async fn remove_script_block(
+    state: &AppState,
+    command: CommandEnvelope<eidetic_core::contracts::RemoveScriptBlockCommand>,
+) -> Result<ScriptDocumentCommandResponse, BackendError> {
+    // Capture the request's project before waiting; a queued draft must never
+    // be rebound to whichever project becomes active while it waits.
+    let (path, session_id) = {
+        let active = state.project.lock();
+        active.as_ref().ok_or_else(BackendError::no_project)?;
+        let path = state
+            .project_database
+            .active_path()
+            .ok_or_else(BackendError::no_project)?;
+        (path, *state.project_session_id.lock())
+    };
+    let session = state.project_session_gate.clone().lock_owned().await;
+    if *state.project_session_id.lock() != session_id {
+        return Err(BackendError::conflict(
+            "active project changed before screenplay removal",
+        ));
+    }
+    let worker = state.clone();
+    crate::state::complete_project_session_work(state, session, async move {
+        let response = tokio::task::spawn_blocking(move || {
+            let mut conn = crate::sqlite::open_write_connection(&path)
+                .map_err(|error| BackendError::internal(error.to_string()))?;
+            let created_at_ms = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| BackendError::internal(error.to_string()))?
+                    .as_millis(),
+            )
+            .map_err(|error| BackendError::internal(error.to_string()))?;
+            let (outcome, projection) = crate::script_block_remove::apply_remove_script_block(
+                &mut conn,
+                &command,
+                created_at_ms,
+            )
+            .map_err(map_script_document_error)?;
+            Ok::<_, BackendError>(ScriptDocumentCommandResponse {
+                outcome,
+                projection,
+            })
+        })
+        .await
+        .map_err(|error| {
+            BackendError::internal(format!("screenplay removal task failed: {error}"))
+        })??;
+        if response.outcome == RecordChangeOutcome::Recorded {
+            let _ = worker.events_tx.send(ServerEvent::ScriptChanged);
+        }
+        Ok(response)
+    })
+    .await
+}
+
+pub async fn edit_script_block(
+    state: &AppState,
+    command: CommandEnvelope<EditScriptBlockCommand>,
+) -> Result<ScriptDocumentCommandResponse, BackendError> {
+    let path = active_project_path(state)?;
+    let response = tokio::task::spawn_blocking(move || {
+        let mut conn = crate::sqlite::open_write_connection(&path)
+            .map_err(|e| BackendError::internal(e.to_string()))?;
+        let created_at_ms = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|error| BackendError::internal(error.to_string()))?
+                .as_millis(),
+        )
+        .map_err(|error| BackendError::internal(error.to_string()))?;
+        let (outcome, projection) =
+            crate::script_block_edit::apply_edit_script_block(&mut conn, &command, created_at_ms)
+                .map_err(map_script_document_error)?;
+        Ok::<_, BackendError>(ScriptDocumentCommandResponse {
+            outcome,
+            projection,
+        })
+    })
+    .await
+    .map_err(|error| BackendError::internal(format!("script edit task failed: {error}")))??;
+    if response.outcome == RecordChangeOutcome::Recorded {
+        let _ = state.events_tx.send(ServerEvent::ScriptChanged);
+    }
     Ok(response)
 }
 
@@ -325,3 +471,7 @@ fn map_story_arc_command_error(error: StoryArcCommandError) -> BackendError {
         StoryArcCommandError::History(error) => map_history_error(error),
     }
 }
+
+#[cfg(test)]
+#[path = "script_block_create_service_tests.rs"]
+mod script_block_create_service_tests;

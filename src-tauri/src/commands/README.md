@@ -41,6 +41,14 @@ backend services or command services.
   backend state.
 
 ## Invariants
+- `command_script_block_create` forwards captured source placement, kind and
+  exact text to the host-neutral creation service; IDs, append ordering, history
+  and project-session admission remain backend-owned.
+- `command_script_impact_proposal_preview` delegates proven-cause capture and
+  provider drafting to the backend. It creates a pending propagation proposal;
+  existing accept/reject commands exclusively own the writer's review decision.
+- `command_script_block_edit` forwards text and expected block revision to the
+  backend service; canonical metadata, locks and history remain backend-owned.
 
 - A command adapter must not write persistence directly.
 - Errors crossing the Tauri boundary must be deliberate and stable enough for
@@ -81,3 +89,29 @@ backend services or command services.
 - Command results are structured JSON payloads consumed by UI stores and tests.
 - New fields should be additive unless the active plan explicitly owns a
   breaking contract change.
+
+`command_bible_graph_edge_label` accepts the core label-only command envelope,
+including the expected owned edge revision. It forwards to the shared Bible
+command service; transaction validation and revision recording stay in the
+server. The desktop boundary adds no cached graph preimage or replacement state.
+
+Its label-only response returns `projection: null` for `already_recorded` replay,
+so a deleted source need not be projected. Fresh writes still return source node
+detail. The adapter forwards this optional projection without inventing one.
+
+The explicit `command_script_fact_proposal_analyze` command delegates one saved manual edit and one actually consumed baseline text fact to the canonical capture/provider/proposal service. It returns pending proposals only; existing explicit propagation acceptance is the sole fact write.
+
+
+`command_script_block_remove` forwards exact manual screenplay removal to the backend project-session owner and existing document projection response.
+
+`command_timeline_node_name` saves a canonical clip title using the required exact
+title read receipt and existing timeline command publication.
+
+## Clip arc and sibling commands
+
+`command_timeline_node_arcs` and `command_timeline_sibling_reorder` forward typed
+command envelopes to existing public server services. Successful new writes
+publish normal timeline/selected-editor/script/change-review events after the
+canonical transaction. Replays return the stored response without a second
+mutation or source-clock reconstruction. Native adapters own neither membership
+validation nor a duplicate timeline.

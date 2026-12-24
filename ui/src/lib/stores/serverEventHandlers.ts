@@ -1,8 +1,11 @@
 import type { ServerEventClient } from '$lib/serverEventClient.js';
+import { invalidateScriptContext } from './scriptDocumentProjection.svelte.js';
+import { invalidateBibleRecall } from './bibleRecallProjection.svelte.js';
 import {
   appendStreamingToken,
   completeGeneration,
   editorState,
+  getEditorSessionGeneration,
   setGenerationContext,
   setGenerationError,
 } from './editor.svelte.js';
@@ -12,7 +15,10 @@ import {
 } from './scriptDocumentProjection.svelte.js';
 import { refreshStoryArcListProjection } from './storyArcProjection.svelte.js';
 import { refreshTimelineRenderProjection } from './timelineRenderProjection.svelte.js';
-import { refreshBibleGraphNodeListProjection } from './bibleGraphNodeProjection.svelte.js';
+import {
+  refreshBibleGraphNodeListProjection,
+  refreshOwnedBibleGraphNodeProjections,
+} from './bibleGraphNodeProjection.svelte.js';
 import {
   getActiveBibleRenderGraphProjectionRequest,
   refreshBibleRenderGraphProjection,
@@ -23,6 +29,8 @@ import { refreshChangeReviewProjection } from './changeReviewProjection.svelte.j
 import { clearProjectionRefreshQueue, requestProjectionRefresh } from './projectionRefreshQueue.js';
 import { applyGraphRendererCommand } from './graphRendererCommands.js';
 import { timelineState } from './timeline.svelte.js';
+import { refreshCurrentContextStackProjection } from './contextStackProjection.svelte.js';
+import { refreshSelectedNodeEditorProjection } from './selectedNodeEditorProjection.svelte.js';
 
 const SCRIPT_DOCUMENT_KEY = `script-document:${MAIN_SCRIPT_DOCUMENT_ID}`;
 
@@ -74,23 +82,57 @@ function refreshChangeReview() {
   return requestProjectionRefresh('change-review', refreshChangeReviewProjection);
 }
 
+function refreshContextStack() {
+  return requestProjectionRefresh('context-stack', refreshCurrentContextStackProjection);
+}
+
 /** Register backend event handlers that update Svelte stores. */
 export function setupServerEventHandlers(events: ServerEventClient): () => void {
+  let active = true;
+
+  function refreshSelectedInspector(affectedNodeId?: string) {
+    const nodeId = editorState.selectedNodeId;
+    if (!nodeId || (affectedNodeId !== undefined && affectedNodeId !== nodeId)) {
+      return Promise.resolve();
+    }
+    const session = getEditorSessionGeneration();
+    const isCurrent = () =>
+      active && session === getEditorSessionGeneration() && nodeId === editorState.selectedNodeId;
+    return requestProjectionRefresh('selected-node-editor', async () => {
+      // Events invalidate the canonical read; they never own selection or draft receipts.
+      if (isCurrent()) await refreshSelectedNodeEditorProjection(nodeId, isCurrent);
+    });
+  }
+
   const unsubscribers = [
     events.on('timeline_changed', async () => {
-      await refreshTimelineRender();
+      await Promise.all([
+        refreshTimelineRender(),
+        refreshContextStack(),
+        refreshSelectedInspector(),
+      ]);
     }),
 
     events.on('hierarchy_changed', async () => {
-      await refreshTimelineRender();
+      await Promise.all([
+        refreshTimelineRender(),
+        refreshContextStack(),
+        refreshSelectedInspector(),
+      ]);
     }),
 
     events.on('story_changed', async () => {
-      await refreshStoryArcs();
+      invalidateScriptContext();
+      await Promise.all([refreshStoryArcs(), refreshMainScriptDocument(), refreshContextStack()]);
     }),
 
-    events.on('node_updated', async () => {
-      await Promise.all([refreshTimelineRender(), refreshMainScriptDocument()]);
+    events.on('node_updated', async (data) => {
+      await Promise.all([
+        refreshTimelineRender(),
+        refreshMainScriptDocument(),
+        refreshContextStack(),
+        refreshSelectedInspector(data.node_id),
+      ]);
     }),
 
     events.on('generation_context', (data) => {
@@ -102,8 +144,16 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
     }),
 
     events.on('generation_complete', async (data) => {
-      await Promise.all([refreshTimelineRender(), refreshMainScriptDocument()]);
-      completeGeneration(data.node_id);
+      const session = getEditorSessionGeneration();
+      // Inspector freshness has its own ownership/error state. Its read must not
+      // hold a completed generation in the streaming state.
+      void refreshSelectedInspector(data.node_id);
+      await Promise.all([
+        refreshTimelineRender(),
+        refreshMainScriptDocument(),
+        refreshContextStack(),
+      ]);
+      if (active && session === getEditorSessionGeneration()) completeGeneration(data.node_id);
     }),
 
     events.on('generation_error', (data) => {
@@ -111,7 +161,15 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
     }),
 
     events.on('bible_changed', async () => {
-      await Promise.all([refreshBibleNodeList(), refreshBibleRenderGraph(), refreshChangeReview()]);
+      invalidateBibleRecall();
+      invalidateScriptContext();
+      await Promise.all([
+        refreshBibleNodeList(),
+        requestProjectionRefresh('bible-node-details', refreshOwnedBibleGraphNodeProjections),
+        refreshBibleRenderGraph(),
+        refreshChangeReview(),
+        refreshMainScriptDocument(),
+      ]);
     }),
 
     events.on('semantic_proposals_changed', async () => {
@@ -123,11 +181,22 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
     }),
 
     events.on('context_influence_changed', async () => {
-      await refreshActiveBibleRenderGraphForContextInfluence();
+      invalidateScriptContext();
+      await Promise.all([
+        refreshActiveBibleRenderGraphForContextInfluence(),
+        refreshMainScriptDocument(),
+        refreshChangeReview(),
+        refreshContextStack(),
+      ]);
     }),
 
     events.on('script_changed', async () => {
-      await Promise.all([refreshMainScriptDocument(), refreshChangeReview()]);
+      invalidateScriptContext();
+      await Promise.all([
+        refreshMainScriptDocument(),
+        refreshChangeReview(),
+        refreshContextStack(),
+      ]);
     }),
 
     events.on('timeline_selection_changed', async (command) => {
@@ -169,6 +238,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
   ];
 
   return () => {
+    active = false;
     for (const unsubscribe of unsubscribers) {
       unsubscribe();
     }

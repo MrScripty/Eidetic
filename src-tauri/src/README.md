@@ -11,6 +11,7 @@ entry points over backend services.
 | File/Folder | Description |
 | ----------- | ----------- |
 | `main.rs` | Desktop application entry point and Tauri builder wiring. |
+| `ai_commands.rs` | AI command transport including explicit optional fictional-time context preview. |
 | `commands/` | Tauri command adapters over backend service APIs. |
 | `projections/` | Tauri projection readers over backend projection services. |
 | `bevy_graph_host/` | Native story-bible graph renderer host and lifecycle owner. |
@@ -41,7 +42,17 @@ crates own project state and command semantics.
 - Moving command policy into Svelte stores: rejected because backend state is
   authoritative.
 
+Native graph and timeline runners reserve one process-wide winit event loop. Hiding/showing the existing owner reuses it; another renderer or a terminated runner cannot create a second loop. Rejected starts return an actionable restart message through existing runner-error status instead of panicking. The main timeline remains usable. This is a bounded guard, not unified multi-window rendering.
+
 ## Invariants
+- The desktop builder registers `command_script_block_create` alongside existing
+  edit commands so an empty screenplay can be authored through the same native
+  invoke/event boundary.
+- The desktop builder registers the targeted screenplay impact preview command
+  alongside the existing propagation review commands; no extra transport or
+  automatic acceptance path is introduced.
+- AI context preview transports optional `story_time_ms` to backend resolution;
+  it never derives fictional time from playhead or selected-clip coordinates.
 
 - Commands validate and delegate; they do not fork backend business rules.
 - Projection adapters return backend-owned read models.
@@ -80,3 +91,30 @@ tauri::Builder::default();
 - Command and projection payloads are JSON-compatible Rust structures consumed
   by Svelte stores.
 - Any payload shape change requires synchronized TypeScript contract updates.
+
+The command registry includes `command_bible_graph_edge_label` for authored
+relationship labels. Its expected-revision contract reaches the server writer
+transaction through the existing Bible IPC/service boundary, keeping label
+editing and screenplay dependency invalidation on normal desktop transport.
+
+The Bevy timeline bridge continues submitting legacy range commands with no expected receipt. Exact placement form custody is optional on the shared command and does not alter renderer gesture ownership.
+
+The command registry includes `projection_bible_recall` for explicit selected
+Bible entity inspection; screenplay replacement remains behind existing review
+and acceptance commands.
+
+## Authoring command registration
+
+The invoke registry admits `command_timeline_node_arcs` and
+`command_timeline_sibling_reorder` beside existing timeline operations. Their
+adapters preserve the server's original read and replay response; current
+projection events remain the refresh boundary. This adds no provider, model
+bootstrap, native runner or canonical frontend state.
+
+## Injected window-thread panic verification
+
+The panic-result test waits on the actual completion channel with a bounded
+five-second test budget. It requires a terminal non-running `Panicked` result,
+without imposing 200 ms on platform scheduling or the panic hook. Production
+stop behavior/timeouts and the controlled completion/close tests stay unchanged.
+This injected-runner check supplies lifecycle unit evidence, not native pixels.

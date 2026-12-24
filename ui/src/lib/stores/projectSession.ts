@@ -6,6 +6,7 @@ import {
 } from './scriptDocumentProjection.svelte.js';
 import {
   clearBibleGraphNodeListProjection,
+  clearBibleGraphNodeDetailProjections,
   refreshBibleGraphNodeListProjection,
 } from './bibleGraphNodeProjection.svelte.js';
 import {
@@ -24,6 +25,8 @@ import {
   refreshChangeReviewProjection,
 } from './changeReviewProjection.svelte.js';
 import { resetEditorState } from './editor.svelte.js';
+import { resetSessionScriptBlockEditDrafts } from './scriptBlockEditSession.svelte.js';
+import { resetSessionScriptBlockCreationDraft } from './scriptBlockCreationSession.svelte.js';
 import { clearProjectionRefreshQueue } from './projectionRefreshQueue.js';
 import {
   clearPropagationProposalListProjection,
@@ -43,10 +46,13 @@ import {
   refreshTimelineRenderProjection,
 } from './timelineRenderProjection.svelte.js';
 import { clearSelectedNodeEditorProjection } from './selectedNodeEditorProjection.svelte.js';
+import { clearBibleRecall } from './bibleRecallProjection.svelte.js';
 
 export interface ProjectSessionLifecycle {
   clearProjectionRefreshQueue: () => void;
   resetEditorState: () => void;
+  resetScriptBlockCreationDraft: () => void;
+  resetScriptBlockEditDrafts: () => void;
   clearBibleSelection: () => void;
   clearProjectionCaches: () => void;
   setActiveProject: (project: Project) => void;
@@ -58,12 +64,16 @@ const mainScriptDocumentKey = { document_id: MAIN_SCRIPT_DOCUMENT_ID };
 const defaultProjectSessionLifecycle: ProjectSessionLifecycle = {
   clearProjectionRefreshQueue,
   resetEditorState,
+  resetScriptBlockCreationDraft: resetSessionScriptBlockCreationDraft,
+  resetScriptBlockEditDrafts: resetSessionScriptBlockEditDrafts,
   clearBibleSelection: () => selectBibleGraphNode(null),
   clearProjectionCaches() {
+    clearBibleRecall();
     clearTimelineRenderProjection();
     clearStoryArcListProjection();
     clearSelectedNodeEditorProjection();
     clearScriptDocumentProjection(mainScriptDocumentKey);
+    clearBibleGraphNodeDetailProjections();
     clearBibleGraphNodeListProjection();
     clearBibleGraphSchemaListProjection();
     clearBibleRenderGraphProjection();
@@ -96,6 +106,8 @@ export async function activateProjectSession(
 ): Promise<void> {
   lifecycle.clearProjectionRefreshQueue();
   lifecycle.resetEditorState();
+  lifecycle.resetScriptBlockCreationDraft();
+  lifecycle.resetScriptBlockEditDrafts();
   lifecycle.clearBibleSelection();
   lifecycle.clearProjectionCaches();
   lifecycle.setActiveProject(project);

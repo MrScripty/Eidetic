@@ -1,9 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { setScriptBlock, setScriptLock } from '$lib/commandApi.js';
+import {
+  createScriptBlock,
+  editScriptBlock,
+  setScriptBlock,
+  setScriptLock,
+} from '$lib/commandApi.js';
 import { getScriptDocumentProjection } from '$lib/projectionApi.js';
+import type { ScriptImpactProjection, ScriptDocumentProjection } from '$lib/scriptTypes.js';
+import type { ProjectionEnvelope } from '$lib/projectionTypes.js';
 import {
   applyScriptBlockCommand,
+  applyScriptBlockCreationCommand,
+  applyScriptBlockEditCommand,
   applyScriptLockCommand,
   clearScriptDocumentProjection,
   getCachedScriptDocumentProjection,
@@ -14,6 +23,8 @@ import {
 } from './scriptDocumentProjection.svelte.js';
 
 vi.mock('$lib/commandApi.js', () => ({
+  createScriptBlock: vi.fn(),
+  editScriptBlock: vi.fn(),
   setScriptBlock: vi.fn(),
   setScriptLock: vi.fn(),
 }));
@@ -158,6 +169,39 @@ beforeEach(() => {
 });
 
 describe('script document projection store', () => {
+  it('refreshes review impact without changing authored output and refuses stale clean results', async () => {
+    const impact: ScriptImpactProjection = {
+      generation_event_id: 'generation-B',
+      lineage_available: true,
+      needs_review: true,
+      causes: [
+        {
+          dependency_id: 'generation-B.input-A',
+          input: { kind: 'script_block', block_id: 'source-A' },
+          consumed_revision_event_id: 'A-before',
+          current_revision_event_id: null,
+          reason: 'deleted',
+          input_excerpt: '  Consumed A — 雨\n\n',
+        },
+      ],
+    };
+    const reviewed = {
+      ...newerProjection,
+      payload: {
+        ...newerProjection.payload,
+        segments: newerProjection.payload.segments.map((segment) => ({ ...segment, impact })),
+      },
+    };
+    getScriptDocumentProjectionMock.mockResolvedValueOnce(reviewed);
+    await refreshScriptDocumentProjection(key);
+    getScriptDocumentProjectionMock.mockResolvedValueOnce(olderProjection);
+    await refreshScriptDocumentProjection(key);
+    const cached = getCachedScriptDocumentProjection(key);
+    expect(cached?.payload.segments[0]?.impact).toEqual(impact);
+    expect(cached?.payload.segments[0]?.blocks).toEqual(
+      newerProjection.payload.segments[0]?.blocks,
+    );
+  });
   it('stores backend projection reads and clears pending state', async () => {
     getScriptDocumentProjectionMock.mockResolvedValue(projection);
 
@@ -339,4 +383,111 @@ describe('script document projection store', () => {
     expect(isScriptDocumentProjectionPending(key)).toBe(false);
     expect(getScriptDocumentProjectionError(key)).toBeUndefined();
   });
+});
+
+it('saves only text and its expected revision, publishes projection and invalidates prompt context', async () => {
+  const payload = {
+    document_id: key.document_id,
+    block_id: 'script.block.action-1',
+    expected_revision_event_id: 'event-script-1',
+    text: '  Ada leaves under clear skies.\n\nBEN\nWait.  ',
+  };
+  vi.mocked(editScriptBlock).mockResolvedValue({
+    outcome: 'recorded',
+    projection: newerProjection,
+  });
+  const revision = scriptDocumentProjectionState.contextRevision;
+  await applyScriptBlockEditCommand(payload, 'manual-edit-1');
+  expect(editScriptBlock).toHaveBeenCalledWith(payload, 'manual-edit-1');
+  expect(getCachedScriptDocumentProjection(key)).toEqual(newerProjection);
+  expect(scriptDocumentProjectionState.contextRevision).toBe(revision + 1);
+});
+
+it('keeps the last committed projection and context revision when an edit is refused', async () => {
+  getScriptDocumentProjectionMock.mockResolvedValue(projection);
+  await refreshScriptDocumentProjection(key);
+  vi.mocked(editScriptBlock).mockRejectedValue(
+    new Error('script block changed; reload before saving'),
+  );
+  const revision = scriptDocumentProjectionState.contextRevision;
+  await expect(
+    applyScriptBlockEditCommand({
+      document_id: key.document_id,
+      block_id: 'script.block.action-1',
+      expected_revision_event_id: 'old-event',
+      text: 'Unsaved draft',
+    }),
+  ).rejects.toThrow('changed');
+  expect(getCachedScriptDocumentProjection(key)).toEqual(projection);
+  expect(scriptDocumentProjectionState.contextRevision).toBe(revision);
+  expect(getScriptDocumentProjectionError(key)).toContain('changed');
+});
+
+it('creates authored text through the canonical response and invalidates prompt memory only on success', async () => {
+  clearScriptDocumentProjection(key);
+  const payload = {
+    document_id: key.document_id,
+    source_node_id: 'node.one',
+    expected_start_ms: 1000,
+    expected_end_ms: 2000,
+    block_kind: 'action' as const,
+    text: '  Mara — 雨\n\n',
+  };
+  const revision = scriptDocumentProjectionState.contextRevision;
+  vi.mocked(createScriptBlock).mockRejectedValueOnce(new Error('placement changed'));
+  await expect(applyScriptBlockCreationCommand(payload, 'new-block-command')).rejects.toThrow(
+    'placement changed',
+  );
+  expect(scriptDocumentProjectionState.contextRevision).toBe(revision);
+  expect(getCachedScriptDocumentProjection(key)).toBeUndefined();
+  vi.mocked(createScriptBlock).mockResolvedValueOnce({ outcome: 'recorded', projection });
+  await applyScriptBlockCreationCommand(payload, 'new-block-command');
+  expect(createScriptBlock).toHaveBeenLastCalledWith(payload, 'new-block-command');
+  expect(getCachedScriptDocumentProjection(key)).toEqual(projection);
+  expect(scriptDocumentProjectionState.contextRevision).toBe(revision + 1);
+});
+
+it('a pre-fact read cannot hide a newer Bible review cause with unchanged screenplay text', async () => {
+  const before: ProjectionEnvelope<ScriptDocumentProjection> = structuredClone(projection);
+  const after = structuredClone(before);
+  after.version += 1;
+  after.change_event_id = 'Bible-edit';
+  after.payload.segments[0]!.impact = {
+    generation_event_id: 'generation',
+    output_block_id: after.payload.segments[0]!.blocks[0]!.block.id,
+    lineage_available: true,
+    needs_review: true,
+    causes: [
+      {
+        dependency_id: 'consumed-fact',
+        input: {
+          kind: 'bible_field',
+          node_id: 'Mara',
+          part_key: 'profile',
+          field_key: 'tagline',
+          field_id: 'Mara.tagline',
+        },
+        consumed_revision_event_id: 'red',
+        current_revision_event_id: 'blue',
+        reason: 'changed',
+        input_excerpt: 'Red umbrella',
+      },
+    ],
+  };
+  let resolveOld!: (value: ProjectionEnvelope<ScriptDocumentProjection>) => void;
+  getScriptDocumentProjectionMock.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveOld = resolve;
+      }),
+  );
+  getScriptDocumentProjectionMock.mockResolvedValueOnce(after);
+  const oldRead = refreshScriptDocumentProjection(key);
+  await refreshScriptDocumentProjection(key);
+  resolveOld(before);
+  await oldRead;
+  expect(getCachedScriptDocumentProjection(key)).toEqual(after);
+  expect(getCachedScriptDocumentProjection(key)?.payload.segments[0]?.blocks).toEqual(
+    before.payload.segments[0]?.blocks,
+  );
 });

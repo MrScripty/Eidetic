@@ -3,7 +3,9 @@ use std::pin::Pin;
 use futures::Stream;
 use serde::{Deserialize, Serialize};
 
-use crate::contracts::{AffectProjection, AiBibleContextProjection, ProjectionEnvelope};
+use crate::contracts::{
+    AffectProjection, AiBibleContextProjection, BibleFieldInput, ProjectionEnvelope,
+};
 use crate::error::Error;
 use crate::story::arc::StoryArc;
 use crate::timeline::node::{BeatType, NodeId, StoryLevel, StoryNode};
@@ -85,6 +87,16 @@ pub trait AiBackend: Send + Sync {
 /// Everything the AI needs to generate content for a single story node.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateRequest {
+    /// Known-empty applicability reads; never description prose consumption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_description_applicability: Option<Vec<crate::contracts::StoryArcFieldInput>>,
+    /// Exact nonempty ancestor Notes supplied in the generation prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_title_inputs: Option<Vec<crate::contracts::TimelineTitleInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ancestor_notes_inputs: Option<Vec<crate::contracts::TimelineNotesInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc_inputs: Option<Vec<crate::contracts::StoryArcFieldInput>>,
     /// The node to generate content for (at any level).
     pub target_node: StoryNode,
     /// Arcs tagged on this node.
@@ -109,6 +121,24 @@ pub struct GenerateRequest {
     /// Backend-owned affect constraints relevant to this request, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affect_context: Option<ProjectionEnvelope<AffectProjection>>,
+    /// Exact authored screenplay evidence, supplied by canonical backend reads.
+    /// Some(empty) means the backend queried the canonical source and found none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_context: Option<Vec<crate::contracts::ScriptContextBlock>>,
+    /// Captured with the Bible projection in the same canonical read snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible_inputs: Option<Vec<crate::contracts::BibleFieldInput>>,
+    /// Names actually supplied; absent legacy receipts remain unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible_node_name_inputs: Option<Vec<crate::contracts::BibleNodeNameInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible_relationship_inputs: Option<Vec<crate::contracts::BibleRelationshipInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible_context_scope: Option<crate::contracts::BibleContextScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_context_scope: Option<crate::contracts::ScriptContextScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation_target: Option<crate::contracts::ScriptGenerationTarget>,
 }
 
 /// Adjacent node content for context.
@@ -124,6 +154,8 @@ pub struct SurroundingContext {
 /// A scene recap from a preceding node, including source identification.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecapEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<NodeId>,
     pub arc_name: String,
     pub node_name: String,
     /// End time of the source node (ms), for ordering.
@@ -184,13 +216,27 @@ pub struct ChildProposal {
     pub props: Vec<String>,
 }
 
-/// AI-generated plan for decomposing a parent node into children.
+/// Original resolved Bible evidence supplied to a child-planning provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChildPlanBibleContext {
+    pub context: ProjectionEnvelope<AiBibleContextProjection>,
+    /// Exact untimed baseline inputs; snapshots and unresolved fields stay in context.
+    pub inputs: Vec<BibleFieldInput>,
+}
+
+/// Pending proposal and the original canonical evidence supplied to its provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChildPlan {
     pub id: ChildPlanId,
     pub parent_node_id: NodeId,
     pub target_child_level: StoryLevel,
     pub children: Vec<ChildProposal>,
+    /// Exact saved screenplay supplied to this proposal; absent on legacy plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_context: Option<Vec<crate::contracts::ScriptContextBlock>>,
+    /// Original resolved Bible evidence. Absence means legacy unknown custody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible_context: Option<ChildPlanBibleContext>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +279,9 @@ pub struct GenerateChildrenRequest {
     /// Backend-owned affect constraints relevant to this decomposition, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affect_context: Option<ProjectionEnvelope<AffectProjection>>,
+    /// Canonical screenplay evidence for decomposition, with source revisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_context: Option<Vec<crate::contracts::ScriptContextBlock>>,
 }
 
 /// Everything the AI needs to infer a parent from children.

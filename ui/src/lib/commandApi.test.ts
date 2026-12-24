@@ -4,6 +4,7 @@ import {
   acceptAffectProposal,
   applyTimelineChildren,
   createAffectProposal,
+  createScriptBlock,
   createBibleGraphNode,
   createConnectedBibleGraphNode,
   deleteBibleGraphEdge,
@@ -20,6 +21,7 @@ import {
   rejectAffectProposal,
   setAffectValue,
   setBibleGraphEdge,
+  setBibleGraphEdgeLabel,
   setBibleGraphField,
   setBibleGraphNodeName,
   setBibleGraphSnapshotField,
@@ -1184,6 +1186,35 @@ describe('command api helpers', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('sends only the label and original expected revision through desktop transport', async () => {
+    const invoke = vi.fn().mockResolvedValue({ outcome: 'recorded' });
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+    const payload = {
+      edge_id: 'Mara.Eli',
+      label: 'Exact manual label',
+      expected_revision_event_id: 'opened-revision',
+    };
+    await setBibleGraphEdgeLabel(payload, 'label-command');
+    expect(invoke).toHaveBeenCalledWith('command_bible_graph_edge_label', {
+      command: { id: 'label-command', payload },
+    });
+  });
+
+  it('returns a committed label replay without inventing a projection', async () => {
+    const response = { outcome: 'already_recorded', projection: null };
+    const invoke = vi.fn().mockResolvedValue(response);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+    await expect(
+      setBibleGraphEdgeLabel(
+        { edge_id: 'Mara.Eli', label: 'Committed label', expected_revision_event_id: 'old-read' },
+        'committed-command',
+      ),
+    ).resolves.toEqual(response);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('uses desktop bible graph edge delete commands when Tauri transport is available', async () => {
     const response = {
       outcome: 'recorded',
@@ -1302,5 +1333,38 @@ describe('command api helpers', () => {
       },
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+it('sends a manual screenplay edit through the registered desktop command', async () => {
+  const invoke = vi.fn().mockResolvedValue({ outcome: 'recorded' });
+  vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+  const { editScriptBlock } = await import('./commandApi.js');
+  const payload = {
+    document_id: 'script.document.main',
+    block_id: 'block.first',
+    expected_revision_event_id: 'event.first',
+    text: 'Exact author text\n',
+  };
+  await editScriptBlock(payload, 'manual-command');
+  expect(invoke).toHaveBeenCalledWith('command_script_block_edit', {
+    command: { id: 'manual-command', payload },
+  });
+});
+
+it('sends a captured timeline context and exact authored text without frontend block IDs', async () => {
+  const invoke = vi.fn().mockResolvedValue({ outcome: 'recorded', projection: { version: 1 } });
+  vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+  const payload = {
+    document_id: 'script.document.main',
+    source_node_id: 'scene.id',
+    expected_start_ms: 1000,
+    expected_end_ms: 2000,
+    block_kind: 'action' as const,
+    text: '  INT. CAFE — 雨\n\n',
+  };
+  await createScriptBlock(payload, 'authoring-request');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('command_script_block_create', {
+    command: { id: 'authoring-request', payload },
   });
 });

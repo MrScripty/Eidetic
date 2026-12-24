@@ -22,6 +22,33 @@ pub(crate) fn build_chat_prompt(request: &GenerateRequest) -> ChatPrompt {
     }
 }
 
+pub(crate) fn append_script_context(
+    user: &mut String,
+    blocks: &[eidetic_core::contracts::ScriptContextBlock],
+) {
+    user.push_str(
+        "CANONICAL SCREENPLAY CONTEXT (authored text; world interpretations require review):\n",
+    );
+    for block in blocks {
+        let kind = block
+            .block_kind
+            .as_ref()
+            .map(|kind| {
+                format!(
+                    " block_type={}",
+                    crate::script_store_codec::encode_block_kind(kind)
+                )
+            })
+            .unwrap_or_default();
+        user.push_str(&format!(
+            "--- document={} segment={} block={} block_revision={} segment_revision={} presentation={}..{}ms{} ---\n{}\n\n",
+            block.document_id.as_str(), block.segment_id.as_str(), block.block_id.as_str(),
+            block.revision_event_id.0, block.segment_revision_event_id.0,
+            block.start_ms, block.end_ms, kind, block.text,
+        ));
+    }
+}
+
 fn build_system_message(request: &GenerateRequest) -> String {
     let level = request.target_node.level;
 
@@ -200,6 +227,10 @@ fn build_user_message(request: &GenerateRequest) -> String {
     }
 
     // User-written anchors.
+    if let Some(blocks) = &request.script_context {
+        append_script_context(&mut user, blocks);
+    }
+
     if !request.user_written_anchors.is_empty() {
         user.push_str("USER-WRITTEN ANCHORS (must appear verbatim in your output):\n");
         for anchor in &request.user_written_anchors {
@@ -419,6 +450,10 @@ pub(crate) fn build_decompose_prompt(request: &GenerateChildrenRequest) -> ChatP
         duration_sec % 60,
     ));
 
+    // Saved authored evidence takes precedence over unversioned recap continuity.
+    if let Some(blocks) = &request.script_context {
+        append_script_context(&mut user, blocks);
+    }
     // Continuity.
     if !request.surrounding_context.preceding_recaps.is_empty() {
         user.push_str("CONTINUITY CONTEXT:\n");

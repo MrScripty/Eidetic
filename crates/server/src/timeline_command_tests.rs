@@ -25,6 +25,7 @@ fn set_timeline_node_range_updates_projection() {
             node_id,
             start_ms: 1_000,
             end_ms: 2_000,
+            expected: None,
         },
     };
 
@@ -50,6 +51,7 @@ fn set_timeline_node_range_rejects_invalid_range() {
             node_id,
             start_ms: 2_000,
             end_ms: 1_000,
+            expected: None,
         },
     };
 
@@ -174,6 +176,7 @@ fn set_timeline_node_notes_updates_projection_status() {
     let command = CommandEnvelope {
         id: CommandId::new(),
         payload: SetTimelineNodeNotesCommand {
+            expected: None,
             node_id,
             notes: "New outline".to_string(),
         },
@@ -200,6 +203,7 @@ fn set_timeline_node_notes_rejects_unknown_node() {
     let command = CommandEnvelope {
         id: CommandId::new(),
         payload: SetTimelineNodeNotesCommand {
+            expected: None,
             node_id: NodeId::new(),
             notes: "New outline".to_string(),
         },

@@ -1,3 +1,4 @@
+import type { ChildPlanListProjection } from './childPlanningTypes.js';
 import type {
   AffectProjection,
   AffectProjectionRequest,
@@ -27,6 +28,13 @@ import type { StoryArcListProjection, StoryArcProgressionProjection } from './st
 import type { NodeId } from './timelineTypes.js';
 import type { TimelineRenderProjection } from './timelineRenderTypes.js';
 import { invokeDesktop } from './desktopTransport.js';
+import type { BibleRecallProjection, BibleRecallRequest } from './bibleRecallTypes.js';
+
+export function getBibleRecallProjection(
+  query: BibleRecallRequest,
+): Promise<ProjectionEnvelope<BibleRecallProjection>> {
+  return invokeDesktop('projection_bible_recall', { query });
+}
 
 export interface ObjectFieldProjectionKey {
   object_kind: ObjectKind;
@@ -183,4 +191,8 @@ export function getSelectedNodeEditorProjection({
 
 export function getChangeReviewProjection(): Promise<ProjectionEnvelope<ChangeReviewProjection>> {
   return invokeDesktop<ProjectionEnvelope<ChangeReviewProjection>>('projection_change_review');
+}
+
+export function getChildPlanListProjection(): Promise<ProjectionEnvelope<ChildPlanListProjection>> {
+  return invokeDesktop<ProjectionEnvelope<ChildPlanListProjection>>('projection_child_plans');
 }

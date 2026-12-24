@@ -2,19 +2,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setupServerEventHandlers } from './serverEventHandlers.js';
 import type { ServerMessage } from '$lib/serverEventTypes.js';
-import { refreshScriptDocumentProjection } from './scriptDocumentProjection.svelte.js';
+import {
+  invalidateScriptContext,
+  refreshScriptDocumentProjection,
+} from './scriptDocumentProjection.svelte.js';
 import { refreshTimelineRenderProjection } from './timelineRenderProjection.svelte.js';
 import { refreshBibleRenderGraphProjection } from './bibleRenderGraphProjection.svelte.js';
+import { refreshChangeReviewProjection } from './changeReviewProjection.svelte.js';
+import { refreshOwnedBibleGraphNodeProjections } from './bibleGraphNodeProjection.svelte.js';
 import { clearProjectionRefreshQueue } from './projectionRefreshQueue.js';
 import { completeGeneration, editorState } from './editor.svelte.js';
 import { applyGraphRendererCommand } from './graphRendererCommands.js';
 import { timelineState } from './timeline.svelte.js';
+import { refreshCurrentContextStackProjection } from './contextStackProjection.svelte.js';
+
+vi.mock('./contextStackProjection.svelte.js', () => ({
+  refreshCurrentContextStackProjection: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock('./timelineRenderProjection.svelte.js', () => ({
   refreshTimelineRenderProjection: vi.fn(),
 }));
 
 vi.mock('./scriptDocumentProjection.svelte.js', () => ({
+  invalidateScriptContext: vi.fn(),
   MAIN_SCRIPT_DOCUMENT_ID: 'script.document.main',
   refreshScriptDocumentProjection: vi.fn(),
 }));
@@ -25,6 +36,7 @@ vi.mock('./storyArcProjection.svelte.js', () => ({
 
 vi.mock('./bibleGraphNodeProjection.svelte.js', () => ({
   refreshBibleGraphNodeListProjection: vi.fn(),
+  refreshOwnedBibleGraphNodeProjections: vi.fn(),
 }));
 
 vi.mock('./bibleRenderGraphProjection.svelte.js', () => ({
@@ -54,6 +66,7 @@ vi.mock('./editor.svelte.js', () => ({
   appendStreamingToken: vi.fn(),
   completeGeneration: vi.fn(),
   editorState: { selectedNodeId: null },
+  getEditorSessionGeneration: vi.fn(() => 0),
   setGenerationContext: vi.fn(),
   setGenerationError: vi.fn(),
 }));
@@ -69,6 +82,8 @@ const completeGenerationMock = vi.mocked(completeGeneration);
 const applyGraphRendererCommandMock = vi.mocked(applyGraphRendererCommand);
 
 class MockServerEventClient {
+  connect = vi.fn();
+  disconnect = vi.fn();
   readonly handlers = new Map<ServerMessage['type'], (data: ServerMessage) => void>();
 
   on<T extends ServerMessage['type']>(
@@ -85,7 +100,10 @@ class MockServerEventClient {
 }
 
 beforeEach(() => {
+  vi.mocked(refreshCurrentContextStackProjection).mockReset().mockResolvedValue(undefined);
   clearProjectionRefreshQueue();
+  vi.mocked(invalidateScriptContext).mockClear();
+  vi.mocked(refreshChangeReviewProjection).mockClear();
   refreshTimelineRenderProjectionMock.mockReset();
   refreshTimelineRenderProjectionMock.mockResolvedValue({
     version: 1,
@@ -173,6 +191,11 @@ describe('backend event projection handlers', () => {
     });
 
     await vi.waitFor(() => {
+      expect(invalidateScriptContext).toHaveBeenCalledTimes(1);
+      expect(refreshScriptDocumentProjectionMock).toHaveBeenCalledWith({
+        document_id: 'script.document.main',
+      });
+      expect(refreshChangeReviewProjection).toHaveBeenCalledTimes(1);
       expect(refreshBibleRenderGraphProjectionMock).toHaveBeenCalledWith({
         selected_timeline_node_id: 'node.scene.beach',
         selected_node_id: 'node.character.ada',
@@ -266,4 +289,45 @@ describe('backend event projection handlers', () => {
       });
     });
   });
+});
+
+it('refreshes affected screenplay and invalidates prompt context after a Bible fact edit', async () => {
+  vi.mocked(invalidateScriptContext).mockClear();
+  const events = new MockServerEventClient();
+  setupServerEventHandlers(events as never);
+  events.emit({ type: 'bible_changed' });
+  await vi.waitFor(() => {
+    expect(refreshScriptDocumentProjectionMock).toHaveBeenCalledWith({
+      document_id: 'script.document.main',
+    });
+  });
+  expect(invalidateScriptContext).toHaveBeenCalledTimes(1);
+});
+
+it('invalidates cached prompt context when canonical screenplay changes', async () => {
+  const events = new MockServerEventClient();
+  const dispose = setupServerEventHandlers(events);
+  events.emit({ type: 'script_changed' });
+  expect(invalidateScriptContext).toHaveBeenCalled();
+  await vi.waitFor(() => expect(refreshCurrentContextStackProjection).toHaveBeenCalledTimes(1));
+  dispose();
+});
+
+it('coalesces screenplay and context assignment refreshes into the existing context stack owner', async () => {
+  const events = new MockServerEventClient();
+  const dispose = setupServerEventHandlers(events);
+  events.emit({ type: 'script_changed' });
+  events.emit({ type: 'context_influence_changed', target_node_id: 'node.scene.beach' });
+  await vi.waitFor(() => expect(refreshCurrentContextStackProjection).toHaveBeenCalledTimes(1));
+  dispose();
+});
+
+it('coalesces Bible changes into the existing owned detail refresh without clearing editor forms', async () => {
+  vi.mocked(refreshOwnedBibleGraphNodeProjections).mockClear();
+  const events = new MockServerEventClient();
+  const dispose = setupServerEventHandlers(events);
+  events.emit({ type: 'bible_changed' });
+  events.emit({ type: 'bible_changed' });
+  await vi.waitFor(() => expect(refreshOwnedBibleGraphNodeProjections).toHaveBeenCalledTimes(1));
+  dispose();
 });

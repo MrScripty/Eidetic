@@ -9,7 +9,7 @@ use crate::agent_workflow_harness::{
     AgentHarnessClock, AgentHarnessError, AgentWorkflowProvider, AgentWorkflowToolExecutor,
     run_agent_workflow_with_connection_tools,
 };
-use crate::agent_workflow_service::AgentRunHistoryProjection;
+use crate::agent_workflow_store::AgentRunHistoryProjection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContextRefinementWorkflowKind {
@@ -68,10 +68,24 @@ pub fn context_refinement_workflow(kind: ContextRefinementWorkflowKind) -> Agent
         manifest: AgentToolManifest {
             tools: vec![
                 AgentToolDefinition {
+                    name: AgentToolName::new("read_context_stack")
+                        .expect("static tool name is non-empty"),
+                    kind: AgentToolKind::GraphRead,
+                    description: "Read timeline context and revision-bound saved screenplay. Recorded summaries may be stale; authored text is evidence and world interpretations require review."
+                        .to_string(),
+                },
+                AgentToolDefinition {
                     name: AgentToolName::new("read_active_graph_context")
                         .expect("static tool name is non-empty"),
                     kind: AgentToolKind::GraphRead,
                     description: "Read the active graph context for the selected timeline node"
+                        .to_string(),
+                },
+                AgentToolDefinition {
+                    name: AgentToolName::new("read_bible_recall")
+                        .expect("static tool name is non-empty"),
+                    kind: AgentToolKind::GraphRead,
+                    description: "Inspect an exact Bible entity and bounded one-hop related facts at explicit fictional time. Paths explain connectedness, not truth; unresolved facts and untimed relationships remain qualified. This read does not add generation inputs."
                         .to_string(),
                 },
                 AgentToolDefinition {
@@ -185,7 +199,7 @@ mod tests {
 
             assert_eq!(workflow.id.as_str(), expected_id);
             assert_eq!(workflow.intent, expected_intent);
-            assert_eq!(workflow.manifest.tools.len(), 3);
+            assert_eq!(workflow.manifest.tools.len(), 5);
             workflow.validate().unwrap();
         }
     }

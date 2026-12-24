@@ -1,11 +1,60 @@
+export interface TimelineSiblingPlacementRead {
+  node_id: string;
+  name: string;
+  start_ms: number;
+  end_ms: number;
+  sort_order: number;
+  revision_event_id: string | null;
+}
+export interface TimelineSiblingOrderRead {
+  node_id: string;
+  parent_id: string | null;
+  level: StoryLevel;
+  membership_revision_event_id: string | null;
+  siblings: TimelineSiblingPlacementRead[];
+}
+export interface ReorderTimelineSiblingCommand {
+  node_id: string;
+  neighbor_id: string;
+  expected: TimelineSiblingOrderRead;
+}
+export interface TimelineArcMembershipInput {
+  node_id: string;
+  arc_ids: string[];
+  revision_event_id: string | null;
+}
+export interface SetTimelineNodeArcsCommand {
+  node_id: string;
+  arc_ids: string[];
+  expected: TimelineArcMembershipInput;
+}
+
+import type { TimelineNotesInput } from './propagationProposalTypes.js';
 import type { BeatType, RelationshipId, RelationshipType, StoryLevel } from './timelineTypes.js';
 import type { CommandOutcome, ProjectionEnvelope } from './projectionTypes.js';
 import type { TimelineRenderProjection } from './timelineRenderTypes.js';
+
+export interface TimelineNodeNameRead {
+  name: string;
+  revision_event_id: string | null;
+}
+export interface SetTimelineNodeNameCommand {
+  node_id: string;
+  name: string;
+  expected: TimelineNodeNameRead;
+}
 
 export interface SetTimelineNodeRangeCommand {
   node_id: string;
   start_ms: number;
   end_ms: number;
+  expected?: TimelineNodeRangeRead;
+}
+
+export interface TimelineNodeRangeRead {
+  start_ms: number;
+  end_ms: number;
+  node_revision_event_id: string | null;
 }
 
 export interface SplitTimelineNodeCommand {
@@ -27,6 +76,7 @@ export interface SetTimelineNodeLockCommand {
 export interface SetTimelineNodeNotesCommand {
   node_id: string;
   notes: string;
+  expected?: TimelineNotesInput;
 }
 
 export interface CreateTimelineNodeCommand {
@@ -73,6 +123,9 @@ export interface DeleteTimelineRelationshipCommand {
 }
 
 export interface TimelineCommandResponse {
+  order_read?: TimelineSiblingOrderRead | null;
+  arc_read?: TimelineArcMembershipInput | null;
+  notes_read?: TimelineNotesInput | null;
   outcome: CommandOutcome;
   projection: ProjectionEnvelope<TimelineRenderProjection>;
 }

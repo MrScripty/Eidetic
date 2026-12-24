@@ -41,6 +41,9 @@ pub enum TimelineRendererWindowProjectionUpdateError {
 
 impl TimelineRendererWindowThreadHandle {
     pub fn start(config: TimelineNativeWindowRunnerConfig) -> std::io::Result<Self> {
+        crate::renderer_window::reserve_native_event_loop(
+            crate::renderer_window::DesktopRendererWindowKind::Timeline,
+        )?;
         Self::start_with(config, run_controlled_minimal_timeline_native_window)
     }
 
@@ -214,7 +217,9 @@ mod tests {
         )
         .unwrap();
 
-        let status = handle.stop(Duration::from_millis(200));
+        // Observe the terminal panic result; panic hooks and OS scheduling are
+        // not required to finish within the short graceful-close test budget.
+        let status = handle.stop(Duration::from_secs(5));
 
         assert!(!status.running);
         assert_eq!(

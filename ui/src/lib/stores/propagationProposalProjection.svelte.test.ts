@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   acceptPropagationProposal,
+  requestScriptImpactProposal,
   createPropagationProposal,
   rejectPropagationProposal,
   updatePropagationProposal,
@@ -9,6 +10,7 @@ import {
 import { getPropagationProposalListProjection } from '$lib/projectionApi.js';
 import {
   applyAcceptPropagationProposalCommand,
+  applyRequestScriptImpactProposalCommand,
   applyCreatePropagationProposalCommand,
   applyRejectPropagationProposalCommand,
   applyUpdatePropagationProposalCommand,
@@ -20,6 +22,7 @@ import {
 
 vi.mock('$lib/commandApi.js', () => ({
   acceptPropagationProposal: vi.fn(),
+  requestScriptImpactProposal: vi.fn(),
   createPropagationProposal: vi.fn(),
   rejectPropagationProposal: vi.fn(),
   updatePropagationProposal: vi.fn(),
@@ -119,9 +122,91 @@ beforeEach(() => {
   rejectPropagationProposalMock.mockReset();
   updatePropagationProposalMock.mockReset();
   getPropagationProposalListProjectionMock.mockReset();
+  vi.mocked(requestScriptImpactProposal).mockReset();
 });
 
 describe('propagation proposal projection store', () => {
+  it.each(['success', 'failure'] as const)(
+    'retires a delayed refresh %s without changing the next project owner',
+    async (outcome) => {
+      let resolveOld!: (value: typeof projection) => void;
+      let rejectOld!: (error: Error) => void;
+      let resolveCurrent!: (value: typeof projection) => void;
+      getPropagationProposalListProjectionMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            resolveOld = resolve;
+            rejectOld = reject;
+          }),
+      );
+      const oldRead = refreshPropagationProposalListProjection();
+      const oldRefusal = expect(oldRead).rejects.toThrow(
+        outcome === 'success' ? 'project changed' : 'Old project unavailable',
+      );
+      clearPropagationProposalListProjection();
+      getPropagationProposalListProjectionMock.mockResolvedValueOnce(projection);
+      await refreshPropagationProposalListProjection();
+      getPropagationProposalListProjectionMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveCurrent = resolve;
+          }),
+      );
+      const currentRead = refreshPropagationProposalListProjection();
+      if (outcome === 'success') resolveOld({ ...newerProjection, version: 99 });
+      else rejectOld(new Error('Old project unavailable'));
+      await oldRefusal;
+      expect(getCachedPropagationProposalListProjection()).toEqual(projection);
+      expect(propagationProposalProjectionState.pending).toBe(true);
+      expect(propagationProposalProjectionState.error).toBeUndefined();
+      resolveCurrent(newerProjection);
+      await currentRead;
+      expect(getCachedPropagationProposalListProjection()).toEqual(newerProjection);
+      expect(propagationProposalProjectionState.pending).toBe(false);
+    },
+  );
+
+  it('previews a bound screenplay proposal without accepting or rejecting it', async () => {
+    const payload = {
+      proposal_id: 'review.B',
+      document_id: 'script.document.main',
+      segment_id: 'segment.B',
+      block_id: 'block.B',
+      expected_block_revision_event_id: 'B-current',
+      generation_event_id: 'B-generation',
+      dependency_id: 'B.input-A',
+      story_time_ms: null,
+    };
+    vi.mocked(requestScriptImpactProposal).mockResolvedValue({ outcome: 'recorded', projection });
+    await applyRequestScriptImpactProposalCommand(payload, 'preview-B');
+    expect(requestScriptImpactProposal).toHaveBeenCalledWith(payload, 'preview-B');
+    expect(getCachedPropagationProposalListProjection()).toEqual(projection);
+    expect(acceptPropagationProposalMock).not.toHaveBeenCalled();
+    expect(rejectPropagationProposalMock).not.toHaveBeenCalled();
+    expect(propagationProposalProjectionState.pending).toBe(false);
+  });
+
+  it('keeps existing review proposals when a stale or failed preview is refused', async () => {
+    getPropagationProposalListProjectionMock.mockResolvedValue(projection);
+    await refreshPropagationProposalListProjection();
+    vi.mocked(requestScriptImpactProposal).mockRejectedValue(
+      new Error('screenplay proposal is stale; request a fresh preview'),
+    );
+    await expect(
+      applyRequestScriptImpactProposalCommand({
+        proposal_id: 'review.B',
+        document_id: 'script.document.main',
+        segment_id: 'segment.B',
+        block_id: 'block.B',
+        expected_block_revision_event_id: 'B-old',
+        generation_event_id: 'B-generation',
+        dependency_id: 'B.input-A',
+      }),
+    ).rejects.toThrow('stale');
+    expect(getCachedPropagationProposalListProjection()).toEqual(projection);
+    expect(propagationProposalProjectionState.pending).toBe(false);
+    expect(acceptPropagationProposalMock).not.toHaveBeenCalled();
+  });
   it('stores backend propagation proposal projections', async () => {
     getPropagationProposalListProjectionMock.mockResolvedValue(projection);
 

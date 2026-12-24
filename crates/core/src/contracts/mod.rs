@@ -3,6 +3,7 @@ mod agent_workflow;
 mod ai_context;
 mod bible_graph;
 mod bible_graph_defaults;
+mod bible_recall;
 mod bible_render_graph;
 mod bible_render_graph_filter;
 mod change_review;
@@ -10,6 +11,8 @@ mod context_influence;
 mod graph_proposal;
 mod propagation_proposal;
 mod script_document;
+mod script_fact_reconciliation;
+mod script_impact_review;
 mod selected_node_editor;
 mod semantic_dependency;
 mod semantic_proposal;
@@ -36,8 +39,9 @@ pub use agent_workflow::{
     AgentWorkflowIntent, AgentWorkflowPolicy,
 };
 pub use ai_context::{
-    AiBibleContextEdge, AiBibleContextField, AiBibleContextNode, AiBibleContextProjection,
-    AiBibleContextSnapshot,
+    AiBibleContextEdge, AiBibleContextField, AiBibleContextFieldRef, AiBibleContextNode,
+    AiBibleContextProjection, AiBibleContextSnapshot, BibleFieldInput, BibleNodeNameInput,
+    BibleRelationshipInput,
 };
 pub use bible_graph::{
     BIBLE_GRAPH_NODE_TEXT_FIELD_KEY, BIBLE_GRAPH_NODE_TEXT_FIELD_SORT_ORDER,
@@ -50,8 +54,9 @@ pub use bible_graph::{
     BibleGraphSnapshotFieldId, BibleGraphSnapshotId, BibleGraphSnapshotProjection,
     BibleNodeDetailProjection, CanonicalBibleRoot, CreateBibleGraphNodeCommand,
     DeleteBibleGraphEdgeCommand, DeleteBibleGraphNodeCommand, EnsureCanonicalBibleRootsCommand,
-    SetBibleGraphEdgeCommand, SetBibleGraphFieldCommand, SetBibleGraphNodeNameCommand,
-    SetBibleGraphNodeTextCommand, SetBibleGraphSnapshotFieldCommand, canonical_bible_root_nodes,
+    SetBibleGraphEdgeCommand, SetBibleGraphEdgeLabelCommand, SetBibleGraphFieldCommand,
+    SetBibleGraphNodeNameCommand, SetBibleGraphNodeTextCommand, SetBibleGraphSnapshotFieldCommand,
+    canonical_bible_root_nodes,
 };
 pub use bible_graph_defaults::{
     BUILTIN_BIBLE_GRAPH_SCHEMAS, BibleGraphCategoryProjection, BibleGraphFieldDefault,
@@ -59,6 +64,11 @@ pub use bible_graph_defaults::{
     BibleGraphSchemaDefault, BibleGraphSchemaListProjection, BibleGraphSchemaProjection,
     builtin_bible_graph_schema, builtin_bible_graph_schema_list_projection,
     default_part_projections_for_node,
+};
+pub use bible_recall::{
+    BIBLE_RECALL_MAX_BYTES, BIBLE_RECALL_MAX_EDGES, BIBLE_RECALL_MAX_NEIGHBORS,
+    BibleRecallDirection, BibleRecallField, BibleRecallFieldSource, BibleRecallNode,
+    BibleRecallPath, BibleRecallProjection, BibleRecallRequest,
 };
 pub use bible_render_graph::{
     BibleRenderGraphEdge, BibleRenderGraphInfluence, BibleRenderGraphNeighborhood,
@@ -83,11 +93,22 @@ pub use propagation_proposal::{
     UpdatePropagationProposalCommand,
 };
 pub use script_document::{
-    ScriptBlock, ScriptBlockId, ScriptBlockKind, ScriptBlockProjection, ScriptContractError,
-    ScriptDocument, ScriptDocumentId, ScriptDocumentProjection, ScriptLock, ScriptLockId,
-    ScriptPatch, ScriptPatchId, ScriptSegment, ScriptSegmentId, ScriptSegmentProjection,
-    ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance, SetScriptBlockCommand,
-    SetScriptLockCommand,
+    BibleContextScope, CreateScriptBlockCommand, EditScriptBlockCommand,
+    GenerateScriptBlockCommand, RemoveScriptBlockCommand, ScriptBlock, ScriptBlockId,
+    ScriptBlockKind, ScriptBlockProjection, ScriptContextBlock, ScriptContextScope,
+    ScriptContractError, ScriptDocument, ScriptDocumentId, ScriptDocumentProjection,
+    ScriptGenerationTarget, ScriptImpactCause, ScriptImpactProjection, ScriptImpactReason,
+    ScriptLock, ScriptLockId, ScriptPatch, ScriptPatchId, ScriptSegment, ScriptSegmentId,
+    ScriptSegmentProjection, ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance,
+    SetScriptBlockCommand, SetScriptLockCommand,
+};
+pub use script_fact_reconciliation::{
+    RequestScriptFactProposalCommand, ScriptFactEditEvidence, ScriptFactField,
+    ScriptFactProposalBinding,
+};
+pub use script_impact_review::{
+    RequestScriptImpactProposalCommand, ScriptImpactProposalBinding, ScriptRecallFactSelection,
+    ScriptRecallSelection, TimelineNotesInput, TimelineTitleInput,
 };
 pub use selected_node_editor::{
     SelectedNodeEditorAdjacentParents, SelectedNodeEditorNode, SelectedNodeEditorProjection,
@@ -96,7 +117,7 @@ pub use selected_node_editor::{
 pub use semantic_dependency::{
     RecordSemanticDependencyCommand, SemanticDependency, SemanticDependencyContractError,
     SemanticDependencyEndpoint, SemanticDependencyId, SemanticDependencyKind,
-    SemanticDependencyProjection,
+    SemanticDependencyProjection, SemanticDependencyRevisionBinding,
 };
 pub use semantic_proposal::{
     AcceptBibleReferenceProposalCommand, BibleReferenceKind, BibleReferenceProposal,
@@ -105,14 +126,17 @@ pub use semantic_proposal::{
     SemanticProposalStatus,
 };
 pub use story_arc::{
-    CreateStoryArcCommand, DeleteStoryArcCommand, SetStoryArcMetadataCommand,
-    StoryArcListProjection, StoryArcProgressionProjection,
+    CreateStoryArcCommand, DeleteStoryArcCommand, SetStoryArcMetadataCommand, StoryArcFieldInput,
+    StoryArcListProjection, StoryArcProgressionProjection, StoryArcPromptField,
 };
 pub use timeline_command::{
     ApplyTimelineChildCommand, ApplyTimelineChildrenCommand, CreateTimelineChildFromParentCommand,
     CreateTimelineNodeCommand, CreateTimelineRelationshipCommand, DeleteTimelineNodeCommand,
-    DeleteTimelineRelationshipCommand, SetTimelineNodeLockCommand, SetTimelineNodeNotesCommand,
-    SetTimelineNodeRangeCommand, SplitTimelineNodeCommand,
+    DeleteTimelineRelationshipCommand, ReorderTimelineSiblingCommand, SetTimelineNodeArcsCommand,
+    SetTimelineNodeLockCommand, SetTimelineNodeNameCommand, SetTimelineNodeNotesCommand,
+    SetTimelineNodeRangeCommand, SplitTimelineNodeCommand, TimelineArcMembershipInput,
+    TimelineNodeNameRead, TimelineNodeRangeRead, TimelineSiblingOrderRead,
+    TimelineSiblingPlacementRead,
 };
 pub use timeline_render::{
     TimelineRenderAffectSample, TimelineRenderClip, TimelineRenderGap, TimelineRenderProjection,

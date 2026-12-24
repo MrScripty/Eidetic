@@ -10,13 +10,15 @@
     startBatchGeneration,
     startGeneration,
     setBatchTotalCount,
+    getEditorSessionGeneration,
+    setGenerationError,
   } from '$lib/stores/editor.svelte.js';
   import { zoomToRange } from '$lib/stores/timeline.svelte.js';
+  import { getChildPlanListProjection } from '$lib/projectionApi.js';
   import { generateBatch, generateChildren, generateContent, getAiContext } from '$lib/api.js';
   import {
     applyTimelineChildrenCommand,
     applyTimelineNodeLockCommand,
-    applyTimelineNodeNotesCommand,
   } from '$lib/stores/timelineRenderProjection.svelte.js';
   import {
     refreshSelectedNodeEditorProjection,
@@ -24,28 +26,46 @@
   } from '$lib/stores/selectedNodeEditorProjection.svelte.js';
   import BeatChildContext from './BeatChildContext.svelte';
   import BeatEditorHeader from './BeatEditorHeader.svelte';
+  import TimelinePlacementEditor from './TimelinePlacementEditor.svelte';
+  import TimelineTitleEditor from './TimelineTitleEditor.svelte';
+  import TimelineSiblingReorderEditor from './TimelineSiblingReorderEditor.svelte';
+  import TimelineArcAssignmentEditor from './TimelineArcAssignmentEditor.svelte';
   import BeatNotesPanel from './BeatNotesPanel.svelte';
   import BeatPlanningActions from './BeatPlanningActions.svelte';
+  import ChildPlanReview from './ChildPlanReview.svelte';
+  import { createChildPlanReview } from './childPlanReview.svelte.js';
   import { beatContentStatusLabel } from './beatEditorStatus.js';
-  import { createDebouncedNodeNotesSave } from './debouncedNodeNotesSave.js';
+  import { createContextRequestLifecycle } from './contextRequestLifecycle.js';
   import './beatEditor.css';
+  import { createSelectedTimelineChild } from './createSelectedTimelineChild.js';
+  import { scriptDocumentProjectionState } from '$lib/stores/scriptDocumentProjection.svelte.js';
 
-  const debouncedNotesSave = createDebouncedNodeNotesSave({
-    delayMs: 500,
-    async save(nodeId, notes) {
-      await applyTimelineNodeNotesCommand({
-        node_id: nodeId,
-        notes,
-      });
-      if (editorState.selectedNodeId === nodeId) {
-        await refreshSelectedProjection();
+  const childPlanReview = createChildPlanReview({
+    owner: () => ({ nodeId: editorState.selectedNodeId, session: getEditorSessionGeneration() }),
+    mounted: () => editorMounted,
+    generate: generateChildren,
+    load: getChildPlanListProjection,
+    apply: applyTimelineChildrenCommand,
+    async accepted(parent) {
+      await refreshSelectedProjection();
+      if (editorMounted && editorState.selectedNodeId === parent) {
+        const range = selectedNodeRange();
+        if (range) zoomToRange(range.start_ms, range.end_ms);
       }
     },
   });
-  let planning = $state(false);
+  $effect(() => childPlanReview.syncOwner());
+  let creatingChild = $state(false);
+  let childCreateError = $state<string | null>(null);
+  let editorMounted = true;
   let nodeContext: { system: string; user: string } | null = $state(null);
   let contextLoading = $state(false);
-  let contextNodeId: string | null = $state(null);
+  const contextRequests = createContextRequestLifecycle({
+    selectedNodeId: () => editorState.selectedNodeId,
+    fetchContext: getAiContext,
+    setContext: (context) => (nodeContext = context),
+    setLoading: (loading) => (contextLoading = loading),
+  });
 
   let isGenerating = $derived(
     (editorState.streamingNodeId != null &&
@@ -213,44 +233,44 @@
   $effect(() => {
     const nodeId = editorState.selectedNodeId;
     const notes = selectedProjectionNode?.notes;
-    if (!nodeId || !notes?.trim()) {
-      nodeContext = null;
-      contextNodeId = null;
-      return;
-    }
-    if (nodeId === contextNodeId && nodeContext) return;
-    loadContext(nodeId);
+    const revision = scriptDocumentProjectionState.contextRevision;
+    contextRequests.update(nodeId, notes, revision);
   });
 
   function loadContext(nodeId: string) {
-    contextLoading = true;
-    contextNodeId = nodeId;
-    getAiContext(nodeId)
-      .then((context) => {
-        if (editorState.selectedNodeId === nodeId) nodeContext = context;
-      })
-      .catch(() => {
-        if (editorState.selectedNodeId === nodeId) nodeContext = null;
-      })
-      .finally(() => {
-        if (editorState.selectedNodeId === nodeId) contextLoading = false;
-      });
+    void contextRequests.load(nodeId);
   }
 
   function refreshContext() {
     if (editorState.selectedNodeId) loadContext(editorState.selectedNodeId);
   }
 
-  function handleNotesInput(event: Event) {
-    const nodeId = editorState.selectedNodeId;
-    if (!nodeId) return;
-    const value = (event.target as HTMLTextAreaElement).value;
-    debouncedNotesSave.schedule(nodeId, value);
-  }
-
   onDestroy(() => {
-    debouncedNotesSave.dispose();
+    editorMounted = false;
+    contextRequests.invalidate();
   });
+
+  async function handleAddChild() {
+    if (!selectedNodeIsReady() || !childLevelName || creatingChild) return;
+    const parentId = editorState.selectedNodeId;
+    if (!parentId) return;
+    const session = getEditorSessionGeneration();
+    creatingChild = true;
+    childCreateError = null;
+    try {
+      await createSelectedTimelineChild(parentId, () => editorMounted);
+    } catch (error) {
+      if (
+        editorMounted &&
+        session === getEditorSessionGeneration() &&
+        editorState.selectedNodeId === parentId
+      ) {
+        childCreateError = error instanceof Error ? error.message : 'Unable to add child';
+      }
+    } finally {
+      creatingChild = false;
+    }
+  }
 
   async function handleToggleLock() {
     if (!editorState.selectedNodeId || !selectedNodeIsReady()) return;
@@ -274,39 +294,20 @@
     }
 
     startGeneration(editorState.selectedNodeId);
-    await generateContent(editorState.selectedNodeId);
+    const nodeId = editorState.selectedNodeId;
+    const session = getEditorSessionGeneration();
+    try {
+      await generateContent(nodeId);
+    } catch (error) {
+      if (session === getEditorSessionGeneration()) {
+        setGenerationError(nodeId, error instanceof Error ? error.message : 'Generation refused');
+      }
+    }
   }
 
   async function handleGenerateChildren() {
     if (!editorState.selectedNodeId || !selectedStoryNodeIsReady()) return;
-    const parentNodeId = editorState.selectedNodeId;
-    const selectedRange = selectedNodeRange();
-    planning = true;
-    try {
-      const plan = await generateChildren(parentNodeId);
-      if (plan.parent_node_id !== parentNodeId) {
-        throw new Error('Generated child plan parent did not match the selected node');
-      }
-      await applyTimelineChildrenCommand({
-        parent_id: parentNodeId,
-        child_plan_id: plan.id,
-        children: plan.children.map((child) => ({
-          name: child.name,
-          outline: child.outline,
-          weight: child.weight,
-          beat_type: child.beat_type,
-          characters: child.characters ?? [],
-          location: child.location ?? null,
-          props: child.props ?? [],
-        })),
-      });
-      await refreshSelectedProjection();
-      if (selectedRange) {
-        zoomToRange(selectedRange.start_ms, selectedRange.end_ms);
-      }
-    } finally {
-      planning = false;
-    }
+    await childPlanReview.generate();
   }
 
   function navigateNode(direction: -1 | 1) {
@@ -327,7 +328,18 @@
       {childLevelName}
       ontogglelock={handleToggleLock}
       ongenerate={handleGenerate}
+      onaddchild={handleAddChild}
+      {creatingChild}
     />
+
+    {#if selectedProjectionNode}
+      <TimelineTitleEditor node={selectedProjectionNode} />
+      <TimelinePlacementEditor node={selectedProjectionNode} />
+      <TimelineArcAssignmentEditor node={selectedProjectionNode} />
+      <TimelineSiblingReorderEditor node={selectedProjectionNode} />
+    {/if}
+
+    {#if childCreateError}<p role="alert">{childCreateError}</p>{/if}
 
     {#if isChildNode && parentNode}
       <BeatChildContext
@@ -342,15 +354,29 @@
       />
     {/if}
 
-    {#if !isChildNode && childLevelName}
+    {#if childLevelName}
       <BeatPlanningActions
         {childLevelName}
         {hasChildren}
-        {planning}
+        planning={childPlanReview.state.busy || childPlanReview.state.uncertain}
         notes={node.content.notes}
         onplan={handleGenerateChildren}
       />
     {/if}
+
+    <ChildPlanReview
+      recoverable={childLevelName != null}
+      savedPlans={childPlanReview.state.savedPlans}
+      reading={childPlanReview.state.reading}
+      onrecover={() => void childPlanReview.recover()}
+      onreviewsaved={childPlanReview.reviewSaved}
+      plan={childPlanReview.state.plan}
+      busy={childPlanReview.state.busy}
+      uncertain={childPlanReview.state.uncertain}
+      error={childPlanReview.state.error}
+      onaccept={() => void childPlanReview.accept()}
+      onclose={childPlanReview.close}
+    />
 
     <BeatNotesPanel
       {node}
@@ -359,7 +385,7 @@
       generationError={editorState.generationError}
       {nodeContext}
       {contextLoading}
-      onnotesinput={handleNotesInput}
+      editorNode={selectedProjection!.node!}
       onrefreshcontext={refreshContext}
     />
   {:else}
