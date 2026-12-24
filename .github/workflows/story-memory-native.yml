@@ -33,7 +33,7 @@ jobs:
         run: |
           git merge-base --is-ancestor "$EIDETIC_CAPTURE_SOURCE" HEAD
           python3 - <<'PY'
-          import os, subprocess
+          import fnmatch, os, subprocess
           allowed = {
               '.github/workflows/story-memory-native.yml',
               '.github/workflows/ci.yml',
@@ -47,10 +47,15 @@ jobs:
               'docs/reports/story-memory-no-download-qualification.md',
               'docs/plans/agent-story-workflows/execution-ledger.md',
               'docs/plans/agent-story-workflows/plan.md',
+              'scripts/native_driver.py',
+              'scripts/test_qualify_native_driver.py',
           }
           changed = set(subprocess.check_output([
               'git', 'diff', '--name-only', os.environ['EIDETIC_CAPTURE_SOURCE'], 'HEAD'
           ], text=True).splitlines())
+          # The native workflows pin one source, so their pins move together.
+          changed = {path for path in changed
+                     if not fnmatch.fnmatch(path, '.github/workflows/*-native.yml')}
           if changed - allowed:
               raise SystemExit('Application source differs from the reviewed capture source')
           PY

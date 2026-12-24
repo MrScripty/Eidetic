@@ -53,8 +53,9 @@ way, is gone.
   scene is generated. The two should share one function.
 - Dual dialogue, scene numbers, revision colours and title page details have no place
   in the element model yet. Import tells the writer what it left out.
-- The native qualification scripts in `scripts/qualify-*.py` drive the removed
-  controls and must be rewritten before their branches are used again.
+- The native checks in `scripts/qualify-*.py` drive the page through
+  `scripts/native_driver.py`. Their workflows pin the app source they were run
+  against, so the pin has to move whenever the app changes.
 
 ## Revisit Triggers
 
