@@ -62,6 +62,7 @@ fn generation(
     block.text = text.into();
     block.span_provenance = ScriptSpanProvenance::AiGenerated;
     CommandEnvelope::new(GenerateScriptBlockCommand {
+        gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
         ancestor_notes_inputs: None,

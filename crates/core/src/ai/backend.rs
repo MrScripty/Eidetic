@@ -111,8 +111,11 @@ pub struct GenerateRequest {
     pub surrounding_context: SurroundingContext,
     /// Target screen time for this node (milliseconds).
     pub time_budget_ms: u64,
-    /// Text the user wrote that must appear verbatim.
-    pub user_written_anchors: Vec<String>,
+    /// Passages of the target scene the user owns, in script order. Core leaves
+    /// this empty; the canonical backend read fills it. The AI writes only the
+    /// gaps around these passages.
+    #[serde(default)]
+    pub user_written_anchors: Vec<crate::contracts::ScriptAnchor>,
     pub style_notes: Option<String>,
     pub rag_context: Vec<RagChunk>,
     /// Backend-owned bible graph facts relevant to this request, when available.

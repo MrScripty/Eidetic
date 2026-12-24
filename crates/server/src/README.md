@@ -18,7 +18,13 @@ domain model in `eidetic-core`.
 | `context_stack_projection_tests.rs` | Bounded evidence, read-only preservation, context/text ABA versioning, known empty, WAL snapshot and explicit targeted acceptance. |
 | `agent_screenplay_context_tests.rs` | Actual structured tool loop with explicitly synthetic provider, exact manual receipts, preserved historical results and missing-target failure. |
 | `ai_script_context.rs` | Canonical screenplay evidence for shared preview/generation context, carrying exact block and segment write identities. |
-| `script_generation_target.rs` | Canonical generation target receipts and transaction-local node/output revision and manual-content validation. |
+| `script_generation_target.rs` | Canonical generation target receipts and transaction-local node, scene-block and lock revision validation. |
+| `script_scene_layout.rs` | Reads a target scene as the writer's passages with gaps between them, and assembles AI gap text around them. |
+| `script_scene_layout_tests.rs` | Placement, in-place edits, draft replacement, locks and exhaustive small-scene preservation regressions. |
+| `script_gap_output.rs` | Gap prompt and answer format: strict parsing, repeated-passage refusal, retry wording and live preview. |
+| `script_gap_output_tests.rs` | Prompt order, truncated/reordered/unlabelled answers, repeated passages and preview regressions. |
+| `script_span_ownership.rs` | Who wrote each byte of a block, line-level ownership after an edit, and guarded span writes. |
+| `script_span_ownership_tests.rs` | Changed, inserted, deleted, locked, overlapping and non-ASCII line ownership regressions. |
 | `script_generation_target_tests.rs` | Target/output ABA, retime/delete/locks, manual append, forged custody, rollback and replay regressions. |
 | `canonical_generation_service_tests.rs` | Public create/select/generate and paused synthetic HTTP regressions with an actually stale mirror; delayed scene/manual changes preserve text/history. |
 | `script_context_scope.rs` | Complete continuity-window capture in existing generation/proposal history, derived entering/leaving/order causes and append-only placement guards. |
@@ -245,7 +251,8 @@ Saved-project listings read modification metadata from project.db, so editing an
 - Review impact preserves authored text, locks, canonical segment status and
   explicit proposal acceptance. It neither infers semantic relationships beyond
   actual supplied screenplay context nor recursively marks unrelated segments.
-- Manual script edits change only canonical block text and its user-edited span.
+- Manual script edits change only canonical block text and the ownership of changed
+  lines, which become user-edited. Unchanged lines keep their span and provenance.
   Clients supply an expected block write-event identity; the transaction checks
   it and current locks before mutation. Failure rolls back command/history rows.
   Replay preserves intervening edits. Document/segment metadata stays backend-owned.
@@ -359,6 +366,7 @@ Saved-project listings read modification metadata from project.db, so editing an
 
 ## Related ADRs
 - `ADR-001` decomposition baseline for oversized server modules.
+- `ADR-003` the writer's text in scene generation.
 
 ## Usage Examples
 ```rust
@@ -508,8 +516,12 @@ Creation and completion use canonical SQLite; the legacy project mirror is never
 required to contain a newly created scene. Generation captures a target receipt
 alongside its context read, using existing timeline and screenplay revision IDs.
 Completion validates existence, notes, placement, locks and target/output revisions
-inside the existing generation history transaction. User-edited generated output
-requires a reviewed replacement; independent manual blocks remain exact. Node
+inside the existing generation history transaction. The receipt covers every block of
+the target scene and its locks. Generation writes around text the writer owns and
+replaces only AI text (see `ADR-003`); the writer's blocks and spans remain exact.
+An answer that breaks the gap format is requested once more, then refused with
+nothing saved. Contradictions in the writer's text are not detected yet; that check
+belongs in `admit_generation`, before any provider request. Node
 HasContent commits with successful screenplay output, never before it. A late
 target edit/ABA/delete or manual write refuses replacement and rolls back generation
 history. External model I/O holds no session gate; final persistence checks the

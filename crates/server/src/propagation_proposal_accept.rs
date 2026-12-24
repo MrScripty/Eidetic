@@ -42,7 +42,7 @@ pub(crate) fn record_accept_propagation_proposal(
         );
     }
     crate::script_fact_proposal::validate_proposal(conn, &proposal)?;
-    let accepted_target = accepted_target(conn, &proposal)?;
+    let accepted_target = accepted_target(conn, &proposal, command.id.0)?;
 
     let event = ChangeEvent::new(
         command.id,
@@ -97,7 +97,8 @@ pub(crate) enum AcceptedPropagationTarget {
         document_exists: bool,
         command: SetScriptBlockCommand,
         old_text: Option<FieldValue>,
-        span: ScriptSpan,
+        old_spans: Vec<ScriptSpan>,
+        spans: Vec<ScriptSpan>,
         before: ScriptDocumentProjection,
     },
     ScriptSegment {
@@ -144,13 +145,14 @@ impl AcceptedPropagationTarget {
                 document_exists,
                 command,
                 old_text,
-                span,
+                old_spans,
+                spans,
                 before,
             } => {
                 let document = script_document_command::command_document(command);
                 let segment = script_document_command::command_segment(command);
                 let block = script_document_command::command_block(command);
-                Ok(vec![
+                let mut revisions = vec![
                     script_document_command::document_revision(
                         &document,
                         *document_exists,
@@ -158,8 +160,11 @@ impl AcceptedPropagationTarget {
                     ),
                     script_document_command::segment_revision(&segment, Some(before), event_id),
                     script_document_command::block_revision(&block, old_text.clone(), event_id),
-                    script_document_command::span_revision(span, event_id),
-                ])
+                ];
+                revisions.extend(crate::script_span_ownership::span_revisions(
+                    old_spans, spans, event_id,
+                ));
+                Ok(revisions)
             }
             Self::ScriptSegment {
                 document,
@@ -212,15 +217,25 @@ impl AcceptedPropagationTarget {
             Self::BibleSnapshotField { command, .. } => {
                 bible_graph_store::set_snapshot_field_in_transaction(tx, command, event_id)
             }
-            Self::ScriptBlock { command, span, .. } => {
+            Self::ScriptBlock {
+                command,
+                old_spans,
+                spans,
+                ..
+            } => {
                 let document = script_document_command::command_document(command);
                 let segment = script_document_command::command_segment(command);
                 let block = script_document_command::command_block(command);
+                // Repeats the lock check under the writer lock.
+                let current = script_store::load_document_projection(tx, &command.document_id)?;
+                script_document_command::validate_locked_spans(current.as_ref(), command)
+                    .map_err(|error| HistoryStoreError::InvalidValue(error.to_string()))?;
                 script_store::upsert_document_in_transaction(tx, &document, event_id)?;
                 script_store::upsert_segment_in_transaction(tx, &segment, event_id)?;
                 script_store::upsert_block_in_transaction(tx, &block, event_id)?;
-                script_store::upsert_span_in_transaction(tx, span, event_id)?;
-                Ok(())
+                crate::script_span_ownership::write_spans_in_transaction(
+                    tx, &block.id, old_spans, spans, event_id,
+                )
             }
             Self::ScriptSegment {
                 document,
@@ -262,6 +277,7 @@ impl AcceptedPropagationTarget {
 fn accepted_target(
     conn: &rusqlite::Connection,
     proposal: &PropagationProposal,
+    write_id: uuid::Uuid,
 ) -> Result<AcceptedPropagationTarget, PropagationProposalStoreError> {
     match (&proposal.action, &proposal.target) {
         (
@@ -279,7 +295,7 @@ fn accepted_target(
         (
             PropagationProposalAction::PatchScriptBlock,
             PropagationProposalTarget::ScriptBlock { .. },
-        ) => script_block_target_for_proposal(conn, proposal),
+        ) => script_block_target_for_proposal(conn, proposal, write_id),
         (
             PropagationProposalAction::RegenerateScriptSegment,
             PropagationProposalTarget::ScriptSegment { .. },
@@ -533,7 +549,7 @@ fn accepted_target_for_fact(
     proposal: &PropagationProposal,
     event: eidetic_core::contracts::ChangeEventId,
 ) -> Result<(), HistoryStoreError> {
-    let current = accepted_target(tx, proposal)
+    let current = accepted_target(tx, proposal, event.0)
         .map_err(|e| HistoryStoreError::InvalidValue(e.to_string()))?;
     current.apply(tx, event)
 }

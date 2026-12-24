@@ -9,5 +9,9 @@ and this project uses semantic versioning for release tags.
 
 ### Added
 
+- Generating a scene now writes around the text you wrote. Your lines keep their
+  exact words, order and locks, and a scene you have edited can be generated again.
+  A draft that repeats or disrupts your text is retried once, then refused without
+  changing the screenplay.
 - Added standards compliance governance for toolchain pins, release notes, and
   internal package publishing intent.

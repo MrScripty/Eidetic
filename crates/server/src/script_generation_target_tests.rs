@@ -1,6 +1,7 @@
 use super::*;
 use crate::{script_document_command, timeline_command_history};
 use eidetic_core::Project;
+use eidetic_core::timeline::node::NodeId;
 
 pub(crate) fn fixture() -> (
     Connection,
@@ -16,6 +17,7 @@ pub(crate) fn fixture() -> (
     block.span_provenance = ScriptSpanProvenance::AiGenerated;
     block.text = "Synthetic new canonical scene.\n\n".into();
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
         ancestor_notes_inputs: None,
@@ -188,14 +190,13 @@ fn delayed_generation_refuses_intervening_human_output_even_after_text_aba() {
         .unwrap();
         refuse(&mut conn, &delayed);
     }
-    assert!(
-        validate_admission(
-            &conn,
-            &capture(&conn, project.timeline.node(node_id).unwrap()).unwrap()
-        )
-        .is_err(),
-        "manual output needs reviewed replacement"
-    );
+    // Current custody admits a new generation, but never one that would
+    // overwrite the writer's text.
+    let current = capture(&conn, project.timeline.node(node_id).unwrap()).unwrap();
+    validate_admission(&conn, &current).unwrap();
+    assert_eq!(current.scene.as_ref().unwrap().anchors.len(), 1);
+    delayed.payload.target_binding = Some(current);
+    refuse(&mut conn, &delayed);
 }
 
 #[test]
@@ -318,5 +319,218 @@ fn forged_target_or_completion_placement_is_refused_transactionally() {
             }
         }
         refuse(&mut conn, &command);
+    }
+}
+
+/// A generation of the fixture scene written as gap texts, against the scene as
+/// it is saved now.
+fn gap_generation(
+    conn: &Connection,
+    template: &CommandEnvelope<GenerateScriptBlockCommand>,
+    gaps: &[&str],
+) -> CommandEnvelope<GenerateScriptBlockCommand> {
+    let node_id = template.payload.target_binding.as_ref().unwrap().node_id;
+    let node = timeline_node_store::load_node_ancestor_stack(conn, node_id)
+        .unwrap()
+        .into_iter()
+        .find(|node| node.id == node_id)
+        .unwrap();
+    let gaps: Vec<String> = gaps.iter().map(|gap| gap.to_string()).collect();
+    let blocks = target_blocks(conn, template);
+    let mut command = template.clone();
+    command.id = CommandId(uuid::Uuid::new_v4());
+    let layout = SceneLayout::read(&blocks).unwrap();
+    let scene = layout.assemble(node_id, &gaps, command.id.0).unwrap();
+    let primary = scene.primary();
+    command.payload.block.block_id = primary.id.clone();
+    command.payload.block.block_kind = primary.block_kind.clone();
+    command.payload.block.text = primary.text.clone();
+    command.payload.block.sort_order = primary.sort_order;
+    command.payload.target_binding = Some(capture(conn, &node).unwrap());
+    command.payload.gap_texts = Some(gaps);
+    command
+}
+
+fn target_blocks(
+    conn: &Connection,
+    command: &CommandEnvelope<GenerateScriptBlockCommand>,
+) -> Vec<ScriptBlockProjection> {
+    script_store::load_blocks(conn, &command.payload.block.segment_id).unwrap()
+}
+
+fn texts(blocks: &[ScriptBlockProjection]) -> Vec<&str> {
+    blocks.iter().map(|b| b.block.text.as_str()).collect()
+}
+
+fn write_line(
+    conn: &mut Connection,
+    command: &CommandEnvelope<GenerateScriptBlockCommand>,
+    text: &str,
+) {
+    let block = &command.payload.block;
+    crate::script_block_create::apply_create_script_block(
+        conn,
+        &CommandEnvelope::new(CreateScriptBlockCommand {
+            document_id: block.document_id.clone(),
+            source_node_id: command.payload.target_binding.as_ref().unwrap().node_id,
+            expected_start_ms: block.segment_start_ms,
+            expected_end_ms: block.segment_end_ms,
+            block_kind: ScriptBlockKind::Dialogue,
+            text: text.into(),
+        }),
+        110,
+    )
+    .unwrap();
+}
+
+fn lock(conn: &mut Connection, span: &ScriptSpanId) {
+    script_document_command::apply_set_script_lock(
+        conn,
+        &CommandEnvelope::new(SetScriptLockCommand {
+            lock_id: ScriptLockId::new("lock.keep").unwrap(),
+            span_id: span.clone(),
+            reason: "keep".into(),
+        }),
+        110,
+    )
+    .unwrap();
+}
+
+#[test]
+fn repeated_gap_generation_keeps_the_writers_blocks_and_replays_exactly() {
+    let (mut conn, _, template) = fixture();
+    write_line(&mut conn, &template, "First — 雨.\n\n");
+    write_line(&mut conn, &template, "Second.");
+    let written = target_blocks(&conn, &template);
+
+    let first = gap_generation(&conn, &template, &["Opening.", "Middle.", "Ending."]);
+    apply(&mut conn, &first);
+    let second = gap_generation(&conn, &template, &["", "New middle.", "New ending."]);
+    apply(&mut conn, &second);
+
+    let saved = target_blocks(&conn, &template);
+    assert_eq!(
+        texts(&saved),
+        ["First — 雨.\n\n", "New middle.", "Second.", "New ending."]
+    );
+    for (now, before) in [(&saved[0], &written[0]), (&saved[2], &written[1])] {
+        assert_eq!(now.block.id, before.block.id);
+        assert_eq!(now.block.block_kind, ScriptBlockKind::Dialogue);
+        assert_eq!(now.revision_event_id, before.revision_event_id);
+        assert_eq!(now.spans, before.spans);
+    }
+    let settled = snapshot(&conn);
+    apply(&mut conn, &second);
+    apply(&mut conn, &first);
+    assert_eq!(snapshot(&conn), settled, "replay writes nothing");
+}
+
+#[test]
+fn a_line_edited_or_locked_during_generation_refuses_the_late_answer() {
+    for change in ["edit", "lock"] {
+        let (mut conn, _, template) = fixture();
+        write_line(&mut conn, &template, "Mine.");
+        let first = gap_generation(&conn, &template, &["Opening.", ""]);
+        apply(&mut conn, &first);
+        let late = gap_generation(&conn, &template, &["Late.", ""]);
+        let blocks = target_blocks(&conn, &template);
+        if change == "edit" {
+            // Edited to other text and back: the words match, the revision does not.
+            for text in ["Changed.", "Mine."] {
+                let block = &target_blocks(&conn, &template)[1];
+                crate::script_block_edit::apply_edit_script_block(
+                    &mut conn,
+                    &CommandEnvelope::new(EditScriptBlockCommand {
+                        block_kind: None,
+                        document_id: template.payload.block.document_id.clone(),
+                        block_id: block.block.id.clone(),
+                        expected_revision_event_id: block.revision_event_id.unwrap(),
+                        text: text.into(),
+                    }),
+                    110,
+                )
+                .unwrap();
+            }
+        } else {
+            lock(&mut conn, &blocks[0].spans[0].id);
+        }
+        refuse(&mut conn, &late);
+    }
+}
+
+#[test]
+fn a_locked_draft_survives_a_new_generation() {
+    let (mut conn, _, template) = fixture();
+    let first = gap_generation(&conn, &template, &["Keep this draft."]);
+    apply(&mut conn, &first);
+    let before = target_blocks(&conn, &template);
+    lock(&mut conn, &before[0].spans[0].id);
+    let next = gap_generation(&conn, &template, &["Before.", "After."]);
+    apply(&mut conn, &next);
+    let saved = target_blocks(&conn, &template);
+    assert_eq!(texts(&saved), ["Before.", "Keep this draft.", "After."]);
+    assert_eq!(saved[1].block.id, before[0].block.id);
+    assert_eq!(saved[1].spans, before[0].spans);
+    assert_eq!(saved[1].locks.len(), 1);
+}
+
+#[test]
+fn a_gap_command_that_misstates_its_output_is_refused() {
+    let (mut conn, _, template) = fixture();
+    write_line(&mut conn, &template, "Mine.");
+    let honest = gap_generation(&conn, &template, &["Opening.", "Ending."]);
+    let mut forged = Vec::new();
+    for case in 0..4 {
+        let mut command = honest.clone();
+        match case {
+            0 => command.payload.block.text = "Something else.".into(),
+            1 => command.payload.gap_texts = Some(vec!["Opening.".into()]),
+            2 => command.payload.target_binding = None,
+            _ => command.payload.target_binding.as_mut().unwrap().scene = None,
+        }
+        forged.push(command);
+    }
+    for command in &forged {
+        refuse(&mut conn, command);
+    }
+}
+
+#[test]
+fn receipts_saved_before_passages_were_captured_still_load() {
+    let (_, _, command) = fixture();
+    let mut json = serde_json::to_value(&command.payload).unwrap();
+    assert!(json.get("gap_texts").is_none());
+    json["target_binding"]
+        .as_object_mut()
+        .unwrap()
+        .remove("scene")
+        .unwrap();
+    let old: GenerateScriptBlockCommand = serde_json::from_value(json.clone()).unwrap();
+    assert!(old.target_binding.as_ref().unwrap().scene.is_none());
+    assert_eq!(serde_json::to_value(&old).unwrap(), json);
+}
+
+#[test]
+fn a_block_write_cannot_drop_a_locked_span_or_use_an_outdated_one() {
+    let (mut conn, _, template) = fixture();
+    let first = gap_generation(&conn, &template, &["Keep this draft."]);
+    apply(&mut conn, &first);
+    let block = target_blocks(&conn, &template).remove(0);
+    lock(&mut conn, &block.spans[0].id);
+    let event = block.revision_event_id.unwrap();
+    let mut outdated = block.spans.clone();
+    outdated[0].end_byte -= 1;
+    let tx = conn.transaction().unwrap();
+    for (before, after) in [(&block.spans, &Vec::new()), (&outdated, &block.spans)] {
+        assert!(
+            crate::script_span_ownership::write_spans_in_transaction(
+                &tx,
+                &block.block.id,
+                before,
+                after,
+                event,
+            )
+            .is_err()
+        );
     }
 }

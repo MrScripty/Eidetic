@@ -179,13 +179,30 @@ pub(crate) async fn attach_ai_generation_context_at_story_time(
         let ancestor_notes =
             crate::ancestor_notes_lineage::capture_generation(&tx, node_id, &expected_ancestors)
                 .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let blocks = crate::ai_script_context::load_script_context(
+        let mut blocks = crate::ai_script_context::load_script_context(
             &tx,
             node_id,
             range.start_ms,
             range.end_ms,
         )
         .map_err(|error| BackendError::internal(error.to_string()))?;
+        let anchors = target
+            .scene
+            .as_ref()
+            .map(|scene| scene.anchors.clone())
+            .unwrap_or_default();
+        if !anchors.is_empty() {
+            // The draft being replaced is not supplied, so it is not recorded
+            // as consumed evidence either.
+            let segment = crate::script_scene_layout::segment_id(node_id);
+            blocks.retain(|block| {
+                block.segment_id != segment
+                    || anchors
+                        .iter()
+                        .any(|anchor| anchor.block_id == block.block_id)
+            });
+        }
+        script_request.user_written_anchors = anchors;
         let scope = crate::script_context_scope::capture(
             &tx,
             node_id,

@@ -22,9 +22,9 @@ pub(crate) fn build_chat_prompt(request: &GenerateRequest) -> ChatPrompt {
     }
 }
 
-pub(crate) fn append_script_context(
+pub(crate) fn append_script_context<'a>(
     user: &mut String,
-    blocks: &[eidetic_core::contracts::ScriptContextBlock],
+    blocks: impl IntoIterator<Item = &'a eidetic_core::contracts::ScriptContextBlock>,
 ) {
     user.push_str(
         "CANONICAL SCREENPLAY CONTEXT (authored text; world interpretations require review):\n",
@@ -84,9 +84,14 @@ fn build_system_message(request: &GenerateRequest) -> String {
             end_ms: request.time_budget_ms,
         };
         system.push_str(&format!(
-            "\nPAGE BUDGET:\nThis beat should be {}. \
+            "\nPAGE BUDGET:\nThis beat should be {}{}. \
              Do not significantly exceed or fall short of this target.\n",
-            time_range.page_budget_instruction()
+            time_range.page_budget_instruction(),
+            if request.user_written_anchors.is_empty() {
+                ""
+            } else {
+                " in total, counting the passages the writer has already written"
+            },
         ));
     }
 
@@ -225,17 +230,19 @@ fn build_user_message(request: &GenerateRequest) -> String {
         user.push('\n');
     }
 
-    // User-written anchors.
+    // The writer's passages in this scene appear once, as anchors. Repeating
+    // them as context would invite a paraphrase.
+    let anchors = &request.user_written_anchors;
     if let Some(blocks) = &request.script_context {
-        append_script_context(&mut user, blocks);
+        append_script_context(
+            &mut user,
+            blocks
+                .iter()
+                .filter(|block| !anchors.iter().any(|a| a.block_id == block.block_id)),
+        );
     }
-
-    if !request.user_written_anchors.is_empty() {
-        user.push_str("USER-WRITTEN ANCHORS (must appear verbatim in your output):\n");
-        for anchor in &request.user_written_anchors {
-            user.push_str(&format!(">>> {anchor}\n"));
-        }
-        user.push('\n');
+    if !anchors.is_empty() {
+        crate::script_gap_output::append_scene_with_gaps(&mut user, anchors);
     }
 
     // RAG reference material.
@@ -258,7 +265,9 @@ fn build_user_message(request: &GenerateRequest) -> String {
         user.push_str(&format!("STYLE NOTES: {notes}\n\n"));
     }
 
-    if level == StoryLevel::Beat {
+    if !anchors.is_empty() {
+        crate::script_gap_output::append_answer_format(&mut user, anchors);
+    } else if level == StoryLevel::Beat {
         user.push_str(
             "Write ONLY the screenplay text for this beat. \
              Do not include metadata, comments, or explanations.",

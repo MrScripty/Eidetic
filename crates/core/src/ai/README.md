@@ -35,6 +35,9 @@ Keep prompt request assembly in core, where it can reuse timeline/story rules di
 - GenerateRequest can carry backend-hydrated canonical screenplay evidence with
   exact source block/segment IDs and write events. Core request construction alone
   leaves this field unset; backend preview and generation share its hydration.
+- `user_written_anchors` holds the passages of the target scene the writer owns.
+  Core leaves it empty and the backend fills it. The AI writes only the gaps
+  around these passages (see `ADR-003`).
 - Prompt helpers consume domain types rather than raw JSON fragments.
 - Backend adapters treat these request shapes as the canonical source for generation inputs.
 

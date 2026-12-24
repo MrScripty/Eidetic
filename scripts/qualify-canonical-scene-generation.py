@@ -23,13 +23,33 @@ SOURCE = '9e8bd1c9d51250ac1c517945269278b7fe7e3d61'
 NOTES = 'Exact new scene notes: Mara waits beside the station.\n'
 ANCHOR = 'Exact manual new-scene anchor B.\n\n'
 A = 'Exact existing authored scene A.\n\n'
-OUTPUT = 'Synthetic immediate output: Mara waits beside the station.\n\n'
+OUTPUT = 'Synthetic immediate output: Mara waits beside the station.'
 HUMAN = 'Exact human replacement saved during delayed generation.\n\n'
-DELAYED = 'Synthetic delayed response that must not replace human text.\n\n'
+DELAYED = 'Synthetic delayed response that must not replace human text.'
 HEADER = 'CANONICAL SCREENPLAY CONTEXT (authored text; world interpretations require review):\n'
-SUFFIX = 'Write ONLY the structural outline for this scene. Do not include metadata, comments, or explanations.'
+# The manual anchor is the only text of scene B the prompt may show. The AI writes
+# the two gaps around it and never returns it.
+SCENE = (
+    'USER-WRITTEN ANCHORS (already in the script; you write only the gaps around them):\n'
+    "This is the scene in script order. The writer's passages are final. Do not repeat, reword, "
+    'correct or continue them inside a gap, and do not contradict them.\n\n'
+    '[GAP 1]\n[ANCHOR 1 of 1 | between gap 1 and gap 2 | block_type=action]\n'
+    f'{ANCHOR}\n[/ANCHOR 1]\n[GAP 2]\n\n')
+SUFFIX = SCENE + (
+    "Write the missing text for gaps 1 to 2. Read in order with the writer's passages, the gaps "
+    'must make one continuous scene. Answer with every gap, in order, in exactly this form, and '
+    'nothing else:\n[GAP 1]\nnew text\n[/GAP 1]\n[GAP 2]\nnew text\n[/GAP 2]\n'
+    'Leave a gap empty (its two label lines with nothing between them) when nothing is missing '
+    "there. Do not include the writer's passages, metadata, comments or explanations.")
+RECAP = (f'Generate a scene recap for this screenplay beat:\n\nSCRIPT:\n{OUTPUT}\n\n{ANCHOR.rstrip()}\n\n'
+         'Produce the scene recap now. Use the exact format specified. Be concise — aim for 100-150 tokens.')
 REFUSAL = 'invalid value: generation target changed; saved screenplay was preserved, generate again from current context'
 
+
+
+def gap_answer(text):
+    """The draft goes before the anchor; nothing is added after it."""
+    return f'[GAP 1]\n{text}\n[/GAP 1]\n[GAP 2]\n[/GAP 2]\n'
 
 
 def serialized_blocks(rows):
@@ -40,7 +60,8 @@ def serialized_blocks(rows):
 def exact_context(user, expected):
     """Exact complete serialized section, including ordered identity/text/revisions.
 
-    Fixture projects have no RAG/style/legacy anchors after the canonical section.
+    Scene B appears only as the gapped scene in SUFFIX, never as context. Fixture
+    projects have no RAG/style sections.
     A swapped, extra, duplicated or obsolete block therefore cannot pass.
     """
     if user.count(HEADER) != 1:
@@ -49,8 +70,13 @@ def exact_context(user, expected):
     return (section == serialized_blocks(expected) + SUFFIX
             and before.count(NOTES) == 1
             and "profile.tagline: Mara's umbrella is blue." in before
-            and all(user.count(text) == sum(row[-1] == text for row in expected)
+            and all(user.count(text) == sum(row[-1] == text for row in expected) + (text == ANCHOR)
                     for text in (ANCHOR, A, OUTPUT, HUMAN, DELAYED)))
+
+
+def context_rows(database, target_segment):
+    """Saved screenplay outside the target scene, in presentation order."""
+    return [row for row in canonical_rows(database) if row[1] != target_segment]
 
 
 def canonical_rows(database):
@@ -83,7 +109,7 @@ class CanonicalProvider(ui.FixtureProvider):
             generations = sum(r.get('accepted', False) and r['kind'] == 'generation' for r in self.records)
             phase = 'recap' if recap else f'generation{generations + 1}'
             expected = self.expected.get(phase)
-            exact = (user == f'Generate a scene recap for this screenplay beat:\n\nSCRIPT:\n{OUTPUT}\n\nProduce the scene recap now. Use the exact format specified. Be concise — aim for 100-150 tokens.'
+            exact = (user == RECAP
                      if recap else expected is not None and exact_context(user, expected))
             prior_recap = any(r.get('accepted') and r['phase'] == 'recap' for r in self.records)
             accepted = (body.get('stream') is True and exact and phase in ('generation1', 'recap', 'generation2')
@@ -104,7 +130,7 @@ class CanonicalProvider(ui.FixtureProvider):
             if not self.release.wait(timeout=90):
                 self.send_error(504, 'Native manual edit did not release fixture')
                 return
-        text = 'Synthetic recap: Mara waits beside the station.' if recap else DELAYED if phase == 'generation2' else OUTPUT
+        text = 'Synthetic recap: Mara waits beside the station.' if recap else gap_answer(DELAYED if phase == 'generation2' else OUTPUT)
         data = (f'data: {json.dumps({"choices": [{"delta": {"content": text}}]})}\n\ndata: [DONE]\n\n').encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -191,8 +217,8 @@ def main():
         mara = ui.wait_for('Mara Bible control', lambda: ui.reveal(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and ui.button_label_matches(n.name, 'Mara', prefix=True)))
         ui.click_control(mara, window)
         ui.wait_for('blue Bible field', lambda: ui.find(application, lambda n: n.getState().contains(ui.pyatspi.STATE_EDITABLE) and ui.text_of(n) == "Mara's umbrella is blue."))
-        CanonicalProvider.expected['generation1'] = canonical_rows(database)
-        if [row[-1] for row in CanonicalProvider.expected['generation1']] != [ANCHOR, A]: raise RuntimeError('Unexpected canonical initial context order')
+        CanonicalProvider.expected['generation1'] = context_rows(database, f'script.segment.{b_id}')
+        if [row[-1] for row in canonical_rows(database)] != [ANCHOR, A]: raise RuntimeError('Unexpected canonical initial context order')
         evidence['manual_anchor'] = {'exact_text': ANCHOR, 'revision_event_id': anchor[2]}
         checkpoint('native create/select/notes/manual anchor; no project reopen')
         capture('eidetic-canonical-scene-created.png')
@@ -210,8 +236,8 @@ def main():
                                   'A_unchanged': True, 'project_reopened_after_creation': False}
         checkpoint('native generation immediately after canonical scene creation; saved output visible')
         capture('eidetic-canonical-scene-generated.png')
-        CanonicalProvider.expected['generation2'] = canonical_rows(database)
-        if [row[-1] for row in CanonicalProvider.expected['generation2']] != [OUTPUT, ANCHOR, A]: raise RuntimeError('Unexpected regeneration context order')
+        CanonicalProvider.expected['generation2'] = context_rows(database, f'script.segment.{b_id}')
+        if [row[-1] for row in canonical_rows(database)] != [OUTPUT, ANCHOR, A]: raise RuntimeError('Unexpected regeneration context order')
         ui.reveal_button(application, 'Generate', window)
         ui.wait_for('paused second production HTTP request', CanonicalProvider.delayed_seen.is_set)
         block = ui.wait_for('generated B to manually edit during paused response', lambda: ui.screenplay_block(application, OUTPUT.strip()))
