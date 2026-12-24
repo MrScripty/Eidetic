@@ -91,7 +91,16 @@ export interface ScriptImpactProjection {
   lineage_available: boolean;
   needs_review: boolean;
   causes: ScriptImpactCause[];
+  /** What the story held when the scene was written, and what it holds now. */
+  story?: StoryImpactCause[];
+  /** Sent back when the writer says the scene still fits. */
+  review_keys?: string[];
   fact_edit?: import('./scriptFactTypes.js').ScriptFactEditEvidence | null;
+}
+
+export interface StoryImpactCause {
+  was: string | null;
+  now: string | null;
 }
 
 export interface ScriptImpactCause {

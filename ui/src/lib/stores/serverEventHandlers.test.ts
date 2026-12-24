@@ -1,3 +1,7 @@
+import { refreshAiStatus } from './aiStatus.svelte.js';
+import { refreshStoryQuestions } from './toCheck.svelte.js';
+import { refreshDecisions, scenePlanned, sceneWritten } from './sceneDecisions.svelte.js';
+import { setGenerationProblem } from './editor.svelte.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setupServerEventHandlers } from './serverEventHandlers.js';
@@ -68,8 +72,20 @@ vi.mock('./editor.svelte.js', () => ({
   editorState: { selectedNodeId: null },
   getEditorSessionGeneration: vi.fn(() => 0),
   setGenerationContext: vi.fn(),
-  setGenerationError: vi.fn(),
+  setGenerationProblem: vi.fn(),
 }));
+
+vi.mock('./toCheck.svelte.js', () => ({ refreshStoryQuestions: vi.fn() }));
+vi.mock('./sceneDecisions.svelte.js', () => ({
+  refreshDecisions: vi.fn(),
+  scenePlanned: vi.fn(),
+  sceneWritten: vi.fn(),
+}));
+vi.mock('./aiStatus.svelte.js', () => ({
+  aiStatusState: { status: { connected: false } },
+  refreshAiStatus: vi.fn(),
+}));
+vi.mock('./fillRun.svelte.js', () => ({ applyFillRun: vi.fn() }));
 
 vi.mock('./graphRendererCommands.js', () => ({
   applyGraphRendererCommand: vi.fn(),
@@ -329,5 +345,46 @@ it('coalesces Bible changes into the existing owned detail refresh without clear
   events.emit({ type: 'bible_changed' });
   events.emit({ type: 'bible_changed' });
   await vi.waitFor(() => expect(refreshOwnedBibleGraphNodeProjections).toHaveBeenCalledTimes(1));
+  dispose();
+});
+
+it.each([
+  { type: 'bible_changed' },
+  { type: 'script_changed' },
+  { type: 'timeline_changed' },
+  { type: 'node_updated', node_id: 'scene' },
+] as const)('reads the open questions and decisions again after $type', async (event) => {
+  vi.mocked(refreshStoryQuestions).mockClear();
+  vi.mocked(refreshDecisions).mockClear();
+  const events = new MockServerEventClient();
+  const dispose = setupServerEventHandlers(events as never);
+  events.emit(event);
+  await vi.waitFor(() => {
+    expect(refreshStoryQuestions).toHaveBeenCalledOnce();
+    expect(refreshDecisions).toHaveBeenCalledOnce();
+  });
+  dispose();
+});
+
+it('says what a scene decided once it is written, and why one was not', async () => {
+  const events = new MockServerEventClient();
+  const dispose = setupServerEventHandlers(events as never);
+  events.emit({
+    type: 'generation_planned',
+    node_id: 'scene',
+    settles: [],
+    questions: ['Mara is dead'],
+    problem: null,
+  });
+  expect(scenePlanned).toHaveBeenCalledWith('scene', ['Mara is dead'], null);
+  vi.mocked(refreshAiStatus).mockClear();
+  events.emit({ type: 'generation_complete', node_id: 'scene' });
+  await vi.waitFor(() => expect(sceneWritten).toHaveBeenCalledWith('scene'));
+  events.emit({ type: 'generation_error', node_id: 'b', error: 'Locked.', reason: 'locked' });
+  expect(setGenerationProblem).toHaveBeenCalledWith('b', { kind: 'locked', message: 'Locked.' });
+  // A scene written while the status said offline, and then a model that is gone.
+  expect(refreshAiStatus).toHaveBeenCalledTimes(1);
+  events.emit({ type: 'generation_error', node_id: 'b', error: 'x', reason: 'model_unavailable' });
+  expect(refreshAiStatus).toHaveBeenCalledTimes(2);
   dispose();
 });

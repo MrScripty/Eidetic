@@ -1,3 +1,5 @@
+import type { FillRun } from './fillTypes.js';
+import type { GenerationProblemKind } from './generationProblem.js';
 import type { GraphRendererCommand } from './graphRendererTypes.js';
 
 export type ServerMessage =
@@ -15,7 +17,13 @@ export type ServerMessage =
       questions: string[];
       problem: string | null;
     }
-  | { type: 'generation_error'; node_id: string; error: string }
+  | {
+      type: 'generation_error';
+      node_id: string;
+      error: string;
+      reason: GenerationProblemKind;
+    }
+  | { type: 'fill_changed'; run: FillRun }
   | { type: 'bible_changed' }
   | { type: 'semantic_proposals_changed' }
   | { type: 'context_influence_changed'; target_node_id: string }

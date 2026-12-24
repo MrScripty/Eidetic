@@ -22,6 +22,10 @@ This directory holds the shared frontend surface for the Eidetic UI: typed API c
 | `commandApi.test.ts`       | Tests for command helper request shape and backend error handling.                               |
 | `projectionApi.ts`         | Tauri command helpers for focused backend projections.                                           |
 | `projectionApi.test.ts`    | Tests for projection helper command shape and transport error handling.                          |
+| `storyReviewTypes.ts`, `storyReviewApi.ts` | Questions, what scenes decided, and the writer's answers, mirroring `story_review.rs`. |
+| `fillTypes.ts` | A run that writes every missing scene, mirroring `fill_gaps.rs`. |
+| `generationProblem.ts` | Why the AI did not write, mirroring `generation_problem.rs`, with a title, plain words and the next step for each. |
+| `storyReview.fixture.ts` | Test-only sample questions. |
 | `stores/`                  | Reactive Svelte state used to coordinate the UI around backend-driven data.                      |
 | `components/`              | Feature UI modules for layout, timeline editing, sidebars, and relationship views.               |
 | `scriptFactTypes.ts` | Saved manual-edit and consumed-fact projection/request/review binding shapes. |

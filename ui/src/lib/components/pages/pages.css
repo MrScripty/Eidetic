@@ -121,6 +121,18 @@
   content: ')';
 }
 
+/* The query mark an editor leaves in the margin. What it is about is in the lists. */
+.pages section.to-check::after {
+  position: absolute;
+  top: 1.6em;
+  left: calc(var(--left-margin) - 6 * var(--c));
+  color: var(--color-page-query);
+  content: '?';
+  font-weight: 700;
+  font-size: 1.4em;
+  line-height: 1;
+}
+
 /* A scene without a heading shows its clip's name, which never prints. */
 .pages section.unheaded::before {
   display: block;

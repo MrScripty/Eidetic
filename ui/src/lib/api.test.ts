@@ -4,11 +4,11 @@ import {
   createProject,
   deleteReference,
   exportScript,
-  generateBatch,
   generateContent,
   generateChildren,
   getAiContext,
   getAiStatus,
+  getFillStatus,
   getProject,
   importScript,
   layoutScript,
@@ -16,7 +16,10 @@ import {
   listProjects,
   listReferences,
   readScriptBlocks,
+  previewFill,
   saveProject,
+  startFill,
+  stopFill,
   updateAiConfig,
   updateProject,
   uploadReference,
@@ -221,14 +224,20 @@ describe('api request handling', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await generateContent('00000000-0000-0000-0000-000000000001');
-    await generateBatch('00000000-0000-0000-0000-000000000002');
+    await previewFill('act');
+    await startFill({ within: null, around_my_lines: true });
+    await stopFill();
+    await getFillStatus();
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'ai_generate_content', {
       request: { node_id: '00000000-0000-0000-0000-000000000001' },
     });
-    expect(invoke).toHaveBeenNthCalledWith(2, 'ai_generate_batch', {
-      request: { parent_node_id: '00000000-0000-0000-0000-000000000002' },
+    expect(invoke).toHaveBeenNthCalledWith(2, 'ai_fill_preview', { request: { within: 'act' } });
+    expect(invoke).toHaveBeenNthCalledWith(3, 'ai_fill_start', {
+      request: { within: null, around_my_lines: true },
     });
+    expect(invoke).toHaveBeenNthCalledWith(4, 'ai_fill_stop', undefined);
+    expect(invoke).toHaveBeenNthCalledWith(5, 'ai_fill_status', undefined);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

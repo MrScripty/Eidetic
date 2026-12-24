@@ -6,7 +6,9 @@
   import { getScriptDocumentProjectionError } from '$lib/stores/scriptDocumentProjection.svelte.js';
   import { MAIN_SCRIPT_DOCUMENT_ID } from '$lib/stores/scriptDocumentProjection.svelte.js';
   import { mountPages, pageActions, pages } from '$lib/pages/pageSession.svelte.js';
+  import FillStatus from './FillStatus.svelte';
   import FindBar from './FindBar.svelte';
+  import JustWritten from './JustWritten.svelte';
   import PagesFooter from './PagesFooter.svelte';
   import SceneProblems from './SceneProblems.svelte';
 
@@ -92,6 +94,8 @@
     </ul>
     <p class="visually-hidden" aria-live="polite">{open.options[open.selected]}</p>
   {/if}
+  <JustWritten />
+  <FillStatus />
   <PagesFooter />
 </div>
 

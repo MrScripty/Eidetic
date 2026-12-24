@@ -1,4 +1,5 @@
 import type { ServerEventClient } from '$lib/serverEventClient.js';
+import { aiStatusState, refreshAiStatus } from './aiStatus.svelte.js';
 import { invalidateScriptContext } from './scriptDocumentProjection.svelte.js';
 import { invalidateBibleRecall } from './bibleRecallProjection.svelte.js';
 import {
@@ -7,7 +8,7 @@ import {
   editorState,
   getEditorSessionGeneration,
   setGenerationContext,
-  setGenerationError,
+  setGenerationProblem,
 } from './editor.svelte.js';
 import {
   MAIN_SCRIPT_DOCUMENT_ID,
@@ -27,6 +28,9 @@ import { refreshBibleReferenceProposalListProjection } from './semanticProposalP
 import { refreshPropagationProposalListProjection } from './propagationProposalProjection.svelte.js';
 import { refreshChangeReviewProjection } from './changeReviewProjection.svelte.js';
 import { clearProjectionRefreshQueue, requestProjectionRefresh } from './projectionRefreshQueue.js';
+import { applyFillRun } from './fillRun.svelte.js';
+import { refreshDecisions, scenePlanned, sceneWritten } from './sceneDecisions.svelte.js';
+import { refreshStoryQuestions } from './toCheck.svelte.js';
 import { applyGraphRendererCommand } from './graphRendererCommands.js';
 import { timelineState } from './timeline.svelte.js';
 import { refreshCurrentContextStackProjection } from './contextStackProjection.svelte.js';
@@ -82,6 +86,14 @@ function refreshChangeReview() {
   return requestProjectionRefresh('change-review', refreshChangeReviewProjection);
 }
 
+/** What the story holds true, and what disagrees with it. */
+function refreshStoryReview() {
+  return Promise.all([
+    requestProjectionRefresh('story-questions', refreshStoryQuestions),
+    requestProjectionRefresh('scene-decisions', refreshDecisions),
+  ]);
+}
+
 function refreshContextStack() {
   return requestProjectionRefresh('context-stack', refreshCurrentContextStackProjection);
 }
@@ -110,6 +122,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshTimelineRender(),
         refreshContextStack(),
         refreshSelectedInspector(),
+        refreshStoryReview(),
       ]);
     }),
 
@@ -118,6 +131,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshTimelineRender(),
         refreshContextStack(),
         refreshSelectedInspector(),
+        refreshStoryReview(),
       ]);
     }),
 
@@ -132,6 +146,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshMainScriptDocument(),
         refreshContextStack(),
         refreshSelectedInspector(data.node_id),
+        refreshStoryReview(),
       ]);
     }),
 
@@ -145,6 +160,8 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
 
     events.on('generation_complete', async (data) => {
       const session = getEditorSessionGeneration();
+      // The status is read now and then, and this answer is newer.
+      if (aiStatusState.status?.connected === false) void refreshAiStatus();
       // Inspector freshness has its own ownership/error state. Its read must not
       // hold a completed generation in the streaming state.
       void refreshSelectedInspector(data.node_id);
@@ -153,11 +170,22 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshMainScriptDocument(),
         refreshContextStack(),
       ]);
-      if (active && session === getEditorSessionGeneration()) completeGeneration(data.node_id);
+      if (!active || session !== getEditorSessionGeneration()) return;
+      completeGeneration(data.node_id);
+      await sceneWritten(data.node_id);
+    }),
+
+    events.on('generation_planned', (data) => {
+      scenePlanned(data.node_id, data.questions, data.problem);
     }),
 
     events.on('generation_error', (data) => {
-      setGenerationError(data.node_id, data.error);
+      setGenerationProblem(data.node_id, { kind: data.reason, message: data.error });
+      if (data.reason === 'model_unavailable') void refreshAiStatus();
+    }),
+
+    events.on('fill_changed', ({ run }) => {
+      applyFillRun(run);
     }),
 
     events.on('bible_changed', async () => {
@@ -169,6 +197,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshBibleRenderGraph(),
         refreshChangeReview(),
         refreshMainScriptDocument(),
+        refreshStoryReview(),
       ]);
     }),
 
@@ -196,6 +225,7 @@ export function setupServerEventHandlers(events: ServerEventClient): () => void 
         refreshMainScriptDocument(),
         refreshChangeReview(),
         refreshContextStack(),
+        refreshStoryReview(),
       ]);
     }),
 

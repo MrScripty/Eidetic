@@ -126,6 +126,8 @@ const REFRESH = 'refresh';
 /** Names the story bible knows, for completing cues and headings. */
 let knownNames: { characters: string[]; locations: string[] } = { characters: [], locations: [] };
 
+let scenesToCheck: ReadonlySet<string> = new Set();
+
 let session: PageSession | null = null;
 
 /**
@@ -263,12 +265,22 @@ class PageSession {
       this.state = EditorState.create({ doc, plugins: this.plugins() });
     } else if (!old.doc.eq(doc)) {
       this.dispatch(replaceDocument(old, doc));
+      this.hideOldCaret();
     }
     for (const { nodeId, blocks, keys } of load) this.saves.load(nodeId, blocks, keys);
     pages.ready = true;
     this.view?.updateState(this.state as EditorState);
     this.refresh();
     this.scheduleLayout();
+  }
+
+  /** Without the focus, the browser would draw its caret where the old text was. */
+  private hideOldCaret(): void {
+    if (!this.view || this.view.hasFocus()) return;
+    const selection = this.view.dom.ownerDocument.getSelection();
+    if (selection?.anchorNode && this.view.dom.contains(selection.anchorNode)) {
+      selection.removeAllRanges();
+    }
   }
 
   // --- Editing ---
@@ -636,6 +648,7 @@ class PageSession {
       layout: this.layout,
       find: { matches: this.matches, current: pages.find.current },
       generating: streaming ? { nodeId: streaming, text: editorState.streamingText } : null,
+      toCheck: scenesToCheck,
     };
   }
 
@@ -914,6 +927,11 @@ export function syncPages(): void {
 
 export function setKnownNames(names: { characters: string[]; locations: string[] }): void {
   knownNames = names;
+}
+
+export function setScenesToCheck(scenes: ReadonlySet<string>): void {
+  scenesToCheck = scenes;
+  session?.scheduleRefresh();
 }
 
 export function refreshPageMarks(): void {

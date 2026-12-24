@@ -1,54 +1,76 @@
 <script lang="ts">
+  import '../review/review.css';
+  import { adviceFor, type GenerationProblem, type NextStep } from '$lib/generationProblem.js';
+
   let {
-    hasNote,
+    hasSomethingToGoOn,
+    level,
     locked,
     generating,
     busyElsewhere,
-    childLevelName,
-    hasChildren,
     tokenCount,
-    error,
+    problem,
     ongenerate,
+    onnext,
   }: {
-    hasNote: boolean;
+    /** A note, or a line of the writer's own. */
+    hasSomethingToGoOn: boolean;
+    level: string;
     locked: boolean;
     generating: boolean;
     busyElsewhere: boolean;
-    childLevelName: string | null;
-    hasChildren: boolean;
     tokenCount: number;
-    error: string | null;
+    problem: GenerationProblem | null;
     ongenerate: () => void;
+    /** Take the writer to where the problem can be solved. */
+    onnext: (step: NextStep) => void;
   } = $props();
 
-  let action = $derived(
-    hasChildren ? `Write every ${childLevelName?.toLowerCase()} with AI` : 'Write the rest with AI',
-  );
+  let advice = $derived(problem && !generating ? adviceFor(problem) : null);
   let explanation = $derived(
     locked
-      ? 'This clip is locked. Unlock it to let the AI write here.'
-      : !hasNote
-        ? 'Add a note first. The AI writes from it.'
+      ? `This ${level} is locked. Unlock it to let the AI write here.`
+      : !hasSomethingToGoOn
+        ? `Write one line on the page, or a note about what happens. The AI writes the rest of the ${level} from it.`
         : busyElsewhere
           ? 'The AI is writing another scene.'
-          : 'Your own lines are kept. AI writing appears in blue.',
+          : 'Your own lines are kept word for word. AI writing appears in blue.',
   );
+  const NEXT = {
+    write_note: 'Write a note',
+    unlock: 'Unlock it',
+    ai_settings: 'Open the AI settings',
+  } as const;
 </script>
 
+{#if advice}
+  <div class="review-error" role="alert">
+    <strong>{advice.title}</strong>
+    <p>{advice.text}</p>
+    {#if advice.next && advice.next !== 'again'}
+      {@const step = advice.next}
+      <button type="button" class="review-action" onclick={() => onnext(step)}>{NEXT[step]}</button>
+    {/if}
+  </div>
+{/if}
 <section class="generation" aria-label="AI writing">
-  {#if error}
-    <p class="error" role="alert">{error} Nothing in the script was changed.</p>
-  {/if}
   <button
     type="button"
     class="generate"
-    onclick={ongenerate}
-    disabled={!hasNote || locked || generating || busyElsewhere}
+    onclick={() => generating || ongenerate()}
+    aria-disabled={generating || undefined}
+    disabled={!generating && (!hasSomethingToGoOn || locked || busyElsewhere)}
   >
-    {generating ? 'Writing' : error ? 'Generate again' : action}
+    {generating ? 'Writing' : advice ? 'Try again' : 'Write the rest with AI'}
   </button>
   <p role="status">
-    {generating ? `${tokenCount} words and marks so far` : explanation}
+    {#if generating}
+      {tokenCount > 0
+        ? `${tokenCount} words and marks so far`
+        : 'Reading the story, then writing. This can take a while.'}
+    {:else}
+      {explanation}
+    {/if}
   </p>
 </section>
 
@@ -69,11 +91,12 @@
     font-weight: 600;
   }
 
-  .generate:hover:not(:disabled) {
+  .generate:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--color-bg-elevated);
   }
 
-  .generate:disabled {
+  .generate:disabled,
+  .generate[aria-disabled='true'] {
     border-color: var(--color-border-default);
     color: var(--color-text-muted);
     cursor: default;
@@ -85,11 +108,13 @@
     font-size: 0.8rem;
   }
 
-  .error {
-    padding: 8px 10px;
-    border: 1px solid var(--color-danger-border);
-    border-radius: 4px;
-    background: var(--color-danger-bg);
+  .review-error {
+    display: grid;
+    justify-items: start;
+    gap: 6px;
+  }
+
+  .review-error p {
     color: var(--color-text-primary);
   }
 </style>

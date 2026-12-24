@@ -1,20 +1,23 @@
 import { generateContent } from '$lib/api.js';
+import { problemOf } from '$lib/generationProblem.js';
 import { savePages } from '$lib/pages/pageSession.svelte.js';
 import {
-  editorState,
   getEditorSessionGeneration,
-  setGenerationError,
+  isWriting,
+  setGenerationProblem,
   startGeneration,
 } from './editor.svelte.js';
+import { closeJustWritten } from './sceneDecisions.svelte.js';
 
 /**
  * Ask the AI to write one scene. The writer's lines are saved first, because
  * the model is given what is saved, and a refusal saves nothing.
  */
 export async function generateScene(nodeId: string): Promise<void> {
-  if (editorState.streamingNodeId !== null) return;
+  if (isWriting()) return;
   const session = getEditorSessionGeneration();
   startGeneration(nodeId);
+  closeJustWritten();
   try {
     if (!(await savePages())) {
       throw new Error('Your latest changes are not saved yet. Save them, then generate again.');
@@ -23,6 +26,6 @@ export async function generateScene(nodeId: string): Promise<void> {
     await generateContent(nodeId);
   } catch (error) {
     if (session !== getEditorSessionGeneration()) return;
-    setGenerationError(nodeId, error instanceof Error ? error.message : 'The AI did not start.');
+    setGenerationProblem(nodeId, problemOf(error));
   }
 }

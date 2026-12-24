@@ -1,0 +1,55 @@
+/* Controls shared by everything that asks the writer to look at something. */
+.review-action {
+  padding: 4px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 4px;
+  background: none;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.review-action:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--color-bg-elevated);
+}
+
+.review-action:disabled,
+.review-action[aria-disabled='true'] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.review-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  font: inherit;
+  justify-self: start;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--color-text-muted);
+  text-underline-offset: 3px;
+}
+
+.review-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.review-hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+}
+
+.review-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: 4px;
+  background: var(--color-danger-bg);
+  font-size: 0.85rem;
+}

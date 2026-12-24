@@ -24,19 +24,32 @@ it('saves the page first, and does not ask the AI while words are unsaved', asyn
   await generateScene('scene');
   expect(generateContent).not.toHaveBeenCalled();
   expect(editorState.streamingNodeId).toBeNull();
-  expect(editorState.generationError).toContain('not saved yet');
+  expect(editorState.generationProblem?.message).toContain('not saved yet');
   await generateScene('scene');
   expect(generateContent).toHaveBeenCalledExactlyOnceWith('scene');
-  expect(editorState.generationError).toBeNull();
+  expect(editorState.generationProblem).toBeNull();
 });
 
-it('shows why a generation was refused and can start again', async () => {
-  vi.mocked(generateContent).mockRejectedValueOnce(new Error('The AI changed your line.'));
+it('shows why a generation was refused, by the kind the backend gave, and can start again', async () => {
+  const refusal = new Error('It changed.', {
+    cause: { kind: 'conflict', message: 'It changed.', reason: 'story_changed' },
+  });
+  vi.mocked(generateContent).mockRejectedValueOnce(refusal);
   await generateScene('scene');
   expect(editorState).toMatchObject({
-    generationError: 'The AI changed your line.',
+    generationProblem: { kind: 'story_changed', message: 'It changed.' },
+    lastGenerationNodeId: 'scene',
     streamingNodeId: null,
   });
+  vi.mocked(generateContent).mockRejectedValueOnce(new Error('Odd.', { cause: { reason: 'new' } }));
+  await generateScene('scene');
+  expect(editorState.generationProblem).toEqual({ kind: 'failed', message: 'Odd.' });
+});
+
+it('does not start a scene while the AI writes the missing ones', async () => {
+  editorState.filling = true;
+  await generateScene('scene');
+  expect(generateContent).not.toHaveBeenCalled();
 });
 
 it('starts the streamed text over when the backend tries again', () => {

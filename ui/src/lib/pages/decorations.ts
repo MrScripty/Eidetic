@@ -24,6 +24,8 @@ export interface PageMarks {
   layout: PageLayout | null;
   find: FindState;
   generating: { nodeId: string; text: string } | null;
+  /** Scenes with something to check, marked in the margin. */
+  toCheck: ReadonlySet<string>;
 }
 
 export interface BreakPlace {
@@ -109,7 +111,12 @@ function build(doc: DocNode, marks: PageMarks): DecorationSet {
     const unheaded = scene.firstChild?.attrs.kind !== 'scene_heading' || unwritten;
     decorations.push(
       Decoration.node(scenePos, scenePos + scene.nodeSize, {
-        class: classNames({ unwritten, unheaded, generating }),
+        class: classNames({
+          unwritten,
+          unheaded,
+          generating,
+          'to-check': marks.toCheck.has(nodeId),
+        }),
         'data-name': marks.names.get(nodeId) ?? 'New scene',
       }),
     );

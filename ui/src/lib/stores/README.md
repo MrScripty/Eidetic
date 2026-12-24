@@ -28,6 +28,9 @@ This directory contains the shared reactive frontend state used to coordinate th
 | `clipDeletion.ts`                         | Deletes a clip, and asks first when that deletes screenplay text.                    |
 | `confirmation.svelte.ts`                  | The one open question before something that cannot be undone.                          |
 | `generation.ts`                           | Saves the page, then asks the AI to write one scene.                                  |
+| `toCheck.svelte.ts` | Open questions, scenes that may no longer fit, the writer's answers and scene marks. |
+| `sceneDecisions.svelte.ts` | What the selected scene decided, and what to say once a scene is written. |
+| `fillRun.svelte.ts` | The run that writes every missing scene: start, stop, progress and result. |
 | `workspaceLayout.svelte.ts`               | Which panels are open around the page, kept in local storage, and focus mode.         |
 | `semanticProposalProjection.svelte.ts`    | Focused cache/action layer for semantic bible reference proposals.                   |
 | `propagationProposalProjection.svelte.ts` | Focused cache/action layer for semantic propagation proposals.                       |
@@ -96,8 +99,11 @@ continues.
 | `timelinePlacementSession.svelte.ts` | Transient UI state | Captured per-node placement intent and immutable uncertain retry within the editor session. | Canonical placement and review remain backend/projection-owned. |
 | `clipDeletion.ts` | Transient command application | Saves the page, reads both projections to see what would be lost, asks, then sends the backend delete. | Keep the single delete path for the toolbar, context menu and keyboard. |
 | `confirmation.svelte.ts` | Transient UI state | Holds the open question and its answer. | Keep. |
-| `generation.ts` | Transient command application | Starts a generation after the page is saved. Refusals become the editor's generation error. | Keep; the backend owns generation and what it may change. |
-| `workspaceLayout.svelte.ts` | Transient UI state | Panel visibility. Focus mode is never kept, so the app always starts with its controls. | Keep. |
+| `generation.ts` | Transient command application | Starts a generation after the page is saved. A refusal keeps the kind the backend gave it, so the editor can name the next step. | Keep; the backend owns generation and what it may change. |
+| `toCheck.svelte.ts` | Projection cache and command bridge | Caches the open questions with a stale-response guard, and reads scene impacts from the script document cache. Every answer sends the versions that were shown and then reads again. | Keep; the backend decides what disagrees and what an answer does. |
+| `sceneDecisions.svelte.ts` | Projection cache | Caches one scene's statements and the summary of the scene just written. Reads for another scene or an older session are dropped. | Keep. |
+| `fillRun.svelte.ts` | Projection cache and command bridge | Holds the last run the backend announced, whole each time. | Keep; the backend owns the run, its order and what it skips. |
+| `workspaceLayout.svelte.ts` | Transient UI state | Panel visibility, the sidebar tab, and whether the list of things to check is open. Focus mode is never kept, so the app always starts with its controls. | Keep. |
 | `scriptDocumentProjection.svelte.ts`      | Projection cache and command bridge | Caches backend script document projections and replaces cache from command responses with stale-response guards.                          | Keep.                                                                                                         |
 | `semanticProposalProjection.svelte.ts`    | Projection cache and command bridge | Caches backend semantic proposal list and replaces cache from command responses with stale-response guards.                               | Keep.                                                                                                         |
 | `shortcuts.svelte.ts`                     | Transient UI infrastructure         | Owns in-memory shortcut registrations.                                                                                                    | Keep; ensure cleanup on component unmount remains deterministic.                                              |

@@ -6,7 +6,7 @@ This directory contains the right-hand control surfaces for arcs, change review,
 ## Contents
 | File/Folder | Description |
 |-------------|-------------|
-| `AiConfigPanel.svelte` | AI backend configuration controls. |
+| `AiConfigPanel.svelte` | Where the AI runs, how much of the story it reads at once, and whether it works out a scene's decisions first. It opens on the settings in use. |
 | `ArcList.svelte` / `ArcDetail.svelte` | Story-arc browsing and editing. |
 | `ChangeReviewPanel.svelte` / `changeReviewPanel.css` | Projection-backed change history review surface for accepted backend events and revision deltas. |
 | `ReferencePanel.svelte` | Reference document management. |

@@ -7,6 +7,8 @@ export interface AiConfig {
   max_tokens: number;
   /** Tokens the served model can hold, prompt and answer together. */
   context_tokens?: number;
+  /** Use the size the model reports, when it reports one. */
+  context_from_model?: boolean;
   /** List what a scene settles before writing it. */
   plan_scenes?: boolean;
   base_url: string;
@@ -19,6 +21,8 @@ export interface AiStatus {
   connected: boolean;
   message?: string;
   error?: string;
+  /** What the server says its context holds. */
+  context_tokens?: number;
 }
 
 export interface ModelEntry {

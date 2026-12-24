@@ -324,3 +324,15 @@
   color: var(--color-text-secondary);
   text-align: center;
 }
+
+.missing {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.missing p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+}

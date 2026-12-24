@@ -9,7 +9,7 @@ This directory contains the top-level shell components that partition the Eideti
 | File/Folder                          | Description                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AppShell.svelte`                    | Primary application frame that composes the sidebar, editor/script region, right panel, and bottom timeline stack.                           |
-| `AppToolbar.svelte` | Project name, workspace choice, AI status, find, export and view menus. |
+| `AppToolbar.svelte` | Project name, workspace choice, AI status, things to check, find, export and view menus. |
 | `AppWorkspace.svelte` | Central area for the pages, the bible graph, or both. |
 | `BottomTimelineStack.svelte`         | Fixed-height bottom region that keeps the timeline anchored to the window bottom and conditionally stacks the character timeline beneath it. |
 | `GraphRendererWindowControls.svelte` | Projection-only launch/focus/close/status controls for the floating Bevy bible graph renderer window.                                        |
@@ -48,6 +48,8 @@ Keep the main composition in `AppShell.svelte` but isolate the bottom timeline s
 Project cards format backend Unix-second timestamps, retain compatibility with ISO dates, and display Unknown date when metadata is unavailable.
 
 ## Invariants
+- What needs the writer's decision is counted in the toolbar and page footer. The list
+  takes the place of the scene details, on request or with F8, and never opens itself.
 - The open script outlives the page panel, so changing workspace keeps the caret,
   undo history and unsaved text.
 - Focus mode shows only the page. Escape and a visible button both leave it, and it

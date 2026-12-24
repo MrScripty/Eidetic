@@ -6,6 +6,8 @@
   import AppWorkspace from './AppWorkspace.svelte';
   import GraphRightInspector from './GraphRightInspector.svelte';
   import ShortcutsDialog from '../common/ShortcutsDialog.svelte';
+  import FillDialog from '../pages/FillDialog.svelte';
+  import ToCheckPanel from '../review/ToCheckPanel.svelte';
   import SceneDetails from '../editor/SceneDetails.svelte';
   import { PANEL } from '$lib/timelineTypes.js';
   import { timelineState, zoomToFit, zoomTo } from '$lib/stores/timeline.svelte.js';
@@ -25,12 +27,16 @@
     refreshPageMarks,
     savePages,
     setKnownNames,
+    setScenesToCheck,
     syncPages,
   } from '$lib/pages/pageSession.svelte.js';
+  import { fillState } from '$lib/stores/fillRun.svelte.js';
+  import { sceneMarks } from '$lib/stores/toCheck.svelte.js';
   import { leaveProject } from '$lib/stores/projectSession.js';
   import {
     loadWorkspaceLayout,
     setPanel,
+    setToCheck,
     workspaceLayout,
   } from '$lib/stores/workspaceLayout.svelte.js';
   import { onMount, tick } from 'svelte';
@@ -74,6 +80,19 @@
     setKnownNames({ characters: named('character'), locations: named('location') });
   });
 
+  $effect(() => setScenesToCheck(new Set(Object.keys(sceneMarks()))));
+
+  // Choosing something in the graph shows it, whatever was open before.
+  $effect(() => {
+    if (bibleState.graphSelection.kind !== 'none') workspaceLayout.toCheck = false;
+  });
+
+  // Opening the list by any control starts the keyboard at its top.
+  $effect(() => {
+    if (!workspaceLayout.toCheck) return;
+    void tick().then(() => document.getElementById('to-check-title')?.focus());
+  });
+
   // Register keyboard shortcuts.
   $effect(() => {
     const unsubs = [
@@ -105,6 +124,14 @@
         ctrl: true,
         description: 'Scene details and note',
         action: () => void openSceneNote(),
+      }),
+      registerShortcut({
+        key: 'F8',
+        description: 'What needs a decision',
+        action: () => {
+          setToCheck(!workspaceLayout.toCheck);
+          if (!workspaceLayout.toCheck) pageActions.focus();
+        },
       }),
       registerShortcut({
         key: 'F1',
@@ -223,7 +250,9 @@
   const graphDetailOpen = $derived(
     bibleState.graphSelection.kind !== 'none' && workspaceMode !== 'script',
   );
-  const rightPanelOpen = $derived(!focus && (graphDetailOpen || workspaceLayout.details));
+  const rightPanelOpen = $derived(
+    !focus && (workspaceLayout.toCheck || graphDetailOpen || workspaceLayout.details),
+  );
   const maxTimelineHeight = $derived.by(() => {
     if (windowHeight <= 0) return Infinity;
     return Math.max(
@@ -271,7 +300,11 @@
   }
 
   async function openSceneNote() {
-    if (workspaceLayout.details && document.activeElement?.id.startsWith('notes-')) {
+    if (
+      workspaceLayout.details &&
+      !workspaceLayout.toCheck &&
+      document.activeElement?.id.startsWith('notes-')
+    ) {
       setPanel('details', false);
       pageActions.focus();
       return;
@@ -324,9 +357,14 @@
         <aside
           class="right-panel"
           style="width: {rightPanelWidth}px"
-          aria-label={graphDetailOpen ? 'Bible entry' : 'Scene details'}
+          aria-label={workspaceLayout.toCheck
+            ? 'To check'
+            : graphDetailOpen
+              ? 'Bible entry'
+              : 'Scene details'}
         >
-          {#if graphDetailOpen}<GraphRightInspector />{:else}<SceneDetails />{/if}
+          {#if workspaceLayout.toCheck}<ToCheckPanel
+            />{:else if graphDetailOpen}<GraphRightInspector />{:else}<SceneDetails />{/if}
         </aside>
       {/if}
     </div>
@@ -343,6 +381,7 @@
   {/if}
 </div>
 
+{#if fillState.dialog}<FillDialog />{/if}
 {#if shortcutsOpen}<ShortcutsDialog onclose={() => (shortcutsOpen = false)} />{/if}
 
 <style>

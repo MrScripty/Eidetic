@@ -26,6 +26,7 @@
         ['Ctrl+J', 'Next unwritten scene'],
         ['Ctrl+Up, Ctrl+Down', 'Previous scene, next scene'],
         ['Ctrl+I', 'Scene details and note'],
+        ['F8', 'What needs your decision'],
       ],
     },
     {

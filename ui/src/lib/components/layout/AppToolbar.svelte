@@ -6,7 +6,8 @@
   import { projectState } from '$lib/stores/project.svelte.js';
   import { setWorkspaceMode, workspaceModeState } from '$lib/stores/workspaceMode.svelte.js';
   import type { WorkspaceMode } from '$lib/stores/workspaceMode.svelte.js';
-  import { setPanel, workspaceLayout } from '$lib/stores/workspaceLayout.svelte.js';
+  import { toCheckCount } from '$lib/stores/toCheck.svelte.js';
+  import { setPanel, setToCheck, workspaceLayout } from '$lib/stores/workspaceLayout.svelte.js';
 
   let {
     onexport,
@@ -24,6 +25,7 @@
     { mode: 'split', label: 'Both' },
   ];
 
+  let toCheck = $derived(toCheckCount());
   let ai = $derived(aiStatusState.status);
   let aiLabel = $derived(ai?.connected ? `AI ready: ${ai.model ?? 'connected'}` : 'AI is offline');
 </script>
@@ -84,9 +86,19 @@
     <button
       type="button"
       class="toolbar-button"
+      class:waiting={toCheck > 0}
+      title="F8"
+      aria-pressed={workspaceLayout.toCheck}
+      onclick={() => setToCheck(!workspaceLayout.toCheck)}
+      >To check{toCheck > 0 ? ` (${toCheck})` : ''}</button
+    >
+    <button
+      type="button"
+      class="toolbar-button"
       title="Ctrl+I"
-      aria-pressed={workspaceLayout.details}
-      onclick={() => setPanel('details', !workspaceLayout.details)}>Scene details</button
+      aria-pressed={workspaceLayout.details && !workspaceLayout.toCheck}
+      onclick={() => setPanel('details', workspaceLayout.toCheck || !workspaceLayout.details)}
+      >Scene details</button
     >
   </div>
 </header>
@@ -157,6 +169,10 @@
     border-color: var(--color-border-default);
     background: var(--color-bg-primary);
     color: var(--color-text-primary);
+  }
+
+  .toolbar .waiting {
+    color: var(--color-warning);
   }
 
   .toolbar :global(.toolbar-button:disabled) {

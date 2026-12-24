@@ -6,7 +6,7 @@ import {
   propagationProposalProjectionState,
 } from '$lib/stores/propagationProposalProjection.svelte.js';
 import ScriptImpactReview from './ScriptImpactReview.svelte';
-import ScriptImpactNotice from './ScriptImpactNotice.svelte';
+import { whatChanged } from './scriptImpactNotice.js';
 
 const segment: ScriptSegmentProjection = {
   segment: {
@@ -56,9 +56,7 @@ it('explains changed and removed consumed relationships without altering saved t
   const relationship = structuredClone(segment);
   relationship.impact!.causes[0]!.input = { kind: 'bible_edge', edge_id: 'Mara.Eli' };
   relationship.impact!.causes[0]!.input_excerpt = 'Mara trusts Eli';
-  const notice = render(ScriptImpactNotice, { props: { impact: relationship.impact! } });
-  expect(notice.body).toContain('Bible relationship changed.');
-  expect(notice.body).toContain('Mara trusts Eli');
+  expect(whatChanged(relationship.impact!.causes[0]!)).toBe('A connection in the bible changed.');
   relationship.impact!.causes[0]!.reason = 'deleted';
   const review = render(ScriptImpactReview, {
     props: { documentId: 'main', segment: relationship },
@@ -204,9 +202,8 @@ it('explains scenes entering and leaving the consumed screenplay window', () => 
   moved.impact!.causes[0]!.reason = 'context_changed';
   moved.impact!.causes[0]!.input_excerpt = 'Entered: E. Left: A.';
   const { body } = render(ScriptImpactReview, { props: { documentId: 'main', segment: moved } });
-  const notice = render(ScriptImpactNotice, { props: { impact: moved.impact! } });
   expect(body).toContain('Screenplay context changed.');
-  expect(notice.body).toContain('Entered: E. Left: A.');
+  expect(body).toContain('Entered: E. Left: A.');
   expect(body).toContain('Preview update');
   expect(body).not.toMatch(/<button[^>]*disabled[^>]*>Preview update/);
   expect(moved.blocks[0]?.block.text).toBe('  Canonical B — 雨\n\n');
@@ -224,14 +221,14 @@ it('renders Bible membership changes with exact field evidence and preserves can
       input_excerpt: 'Untimed Bible fields entered: Mara.profile.motivation; removed: ',
     },
   ];
-  const notice = render(ScriptImpactNotice, { props: { impact: target.impact! } });
-  expect(notice.body).toContain('Bible context membership changed.');
-  expect(notice.body).toContain('Mara.profile.motivation');
+  const changed = render(ScriptImpactReview, { props: { documentId: 'main', segment: target } });
+  expect(changed.body).toContain('Bible context membership changed.');
+  expect(changed.body).toContain('Mara.profile.motivation');
   expect(target.blocks[0]!.block.text).toBe('  Canonical B — 雨\n\n');
-  target.impact!.causes[0]!.dependency_id = 'generation.B.context';
-  expect(render(ScriptImpactNotice, { props: { impact: target.impact! } }).body).toContain(
-    'Screenplay context changed.',
-  );
+  const cause = target.impact!.causes[0]!;
+  expect(whatChanged(cause)).toBe('Other bible entries now belong with this scene.');
+  cause.dependency_id = 'generation.B.context';
+  expect(whatChanged(cause)).toBe('The scenes around this one changed.');
 });
 
 it('explains a consumed Bible name edit and removal through explicit screenplay review', () => {
@@ -243,8 +240,8 @@ it('explains a consumed Bible name edit and removal through explicit screenplay 
   expect(changed.body).toContain('Bible name changed.');
   expect(changed.body).toContain('Preview update');
   cause.reason = 'deleted';
-  const removed = render(ScriptImpactNotice, { props: { impact: renamed.impact! } });
+  const removed = render(ScriptImpactReview, { props: { documentId: 'main', segment: renamed } });
   expect(removed.body).toContain('Bible name was removed.');
-  expect(removed.body).toContain('Mara');
+  expect(whatChanged(cause)).toBe('A bible entry was removed.');
   expect(renamed.blocks[0]!.block.text).toBe(segment.blocks[0]!.block.text);
 });

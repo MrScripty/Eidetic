@@ -1,5 +1,6 @@
 <script lang="ts">
   import { storyArcProjectionState } from '$lib/stores/storyArcProjection.svelte.js';
+  import { workspaceLayout, type SidebarTab } from '$lib/stores/workspaceLayout.svelte.js';
   import { PANEL } from '$lib/timelineTypes.js';
   import SceneList from '../pages/SceneList.svelte';
   import ArcList from '../sidebar/ArcList.svelte';
@@ -10,8 +11,7 @@
   import ProgressionPanel from '../sidebar/ProgressionPanel.svelte';
   import ChangeReviewPanel from '../sidebar/ChangeReviewPanel.svelte';
 
-  type Tab = 'scenes' | 'arcs' | 'bible' | 'review' | 'refs' | 'ai';
-  const tabs: { id: Tab; label: string }[] = [
+  const tabs: { id: SidebarTab; label: string }[] = [
     { id: 'scenes', label: 'Scenes' },
     { id: 'bible', label: 'Bible' },
     { id: 'arcs', label: 'Arcs' },
@@ -19,13 +19,13 @@
     { id: 'refs', label: 'Refs' },
     { id: 'ai', label: 'AI' },
   ];
-  let activeTab: Tab = $state('scenes');
+  let activeTab = $derived(workspaceLayout.sidebarTab);
   let selectedArcId: string | null = $state(null);
   let showProgression = $state(false);
   let arcs = $derived(storyArcProjectionState.projection?.payload.arcs ?? []);
 
-  function switchTab(tab: Tab) {
-    activeTab = tab;
+  function switchTab(tab: SidebarTab) {
+    workspaceLayout.sidebarTab = tab;
     selectedArcId = null;
   }
 </script>

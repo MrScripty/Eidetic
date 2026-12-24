@@ -31,6 +31,9 @@ import {
   clearPropagationProposalListProjection,
   refreshPropagationProposalListProjection,
 } from './propagationProposalProjection.svelte.js';
+import { clearDecisions } from './sceneDecisions.svelte.js';
+import { clearFill, refreshFill } from './fillRun.svelte.js';
+import { clearToCheck, refreshStoryQuestions } from './toCheck.svelte.js';
 import { projectState } from './project.svelte.js';
 import {
   clearBibleReferenceProposalListProjection,
@@ -66,6 +69,9 @@ const defaultProjectSessionLifecycle: ProjectSessionLifecycle = {
   clearBibleSelection: () => selectBibleGraphNode(null),
   clearProjectionCaches() {
     clearBibleRecall();
+    clearToCheck();
+    clearDecisions();
+    clearFill();
     clearTimelineRenderProjection();
     clearStoryArcListProjection();
     clearSelectedNodeEditorProjection();
@@ -93,6 +99,8 @@ const defaultProjectSessionLifecycle: ProjectSessionLifecycle = {
       refreshBibleReferenceProposalListProjection(),
       refreshPropagationProposalListProjection(),
       refreshChangeReviewProjection(),
+      refreshStoryQuestions(),
+      refreshFill(),
     ]);
   },
 };

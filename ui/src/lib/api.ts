@@ -1,3 +1,4 @@
+import type { FillPreview, FillRequest, FillRun } from './fillTypes.js';
 import type { AiConfig, AiStatus, ModelListResponse } from './aiTypes.js';
 import type { ChildPlan } from './childPlanningTypes.js';
 import { invokeDesktop } from './desktopTransport.js';
@@ -58,6 +59,10 @@ export function getAiStatus(): Promise<AiStatus> {
   return invokeDesktop<AiStatus>('ai_status');
 }
 
+export function getAiConfig(): Promise<AiConfig> {
+  return invokeDesktop<AiConfig>('ai_config');
+}
+
 export function updateAiConfig(updates: Partial<AiConfig>): Promise<AiConfig> {
   return invokeDesktop<AiConfig>('ai_config_update', { updates });
 }
@@ -88,15 +93,22 @@ function storyTimeRequest(storyTimeMs?: number): { story_time_ms?: number } {
   return { story_time_ms: storyTimeMs };
 }
 
-export function generateBatch(
-  parentNodeId: string,
-): Promise<{ status: string; parent_node_id: string; child_count: number }> {
-  return invokeDesktop<{ status: string; parent_node_id: string; child_count: number }>(
-    'ai_generate_batch',
-    {
-      request: { parent_node_id: parentNodeId },
-    },
-  );
+// --- Writing every missing scene ---
+
+export function previewFill(within: string | null): Promise<FillPreview> {
+  return invokeDesktop<FillPreview>('ai_fill_preview', { request: { within } });
+}
+
+export function startFill(request: FillRequest): Promise<FillRun> {
+  return invokeDesktop<FillRun>('ai_fill_start', { request });
+}
+
+export function stopFill(): Promise<FillRun | null> {
+  return invokeDesktop<FillRun | null>('ai_fill_stop');
+}
+
+export function getFillStatus(): Promise<FillRun | null> {
+  return invokeDesktop<FillRun | null>('ai_fill_status');
 }
 
 // --- Model Library ---

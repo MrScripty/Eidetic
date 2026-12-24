@@ -78,9 +78,9 @@
   }
 </script>
 
-{#if segment.impact?.needs_review || proposals.length > 0}
+{#if (segment.impact?.needs_review && segment.impact.causes.length > 0) || proposals.length > 0}
   <section class="review" aria-label="Screenplay update proposals">
-    {#if segment.impact?.needs_review}
+    {#if segment.impact?.needs_review && segment.impact.causes.length > 0}
       <p>Preview an update to the affected generated block.</p>
       <label
         >Input change
@@ -97,6 +97,7 @@
           {/each}
         </select>
       </label>
+      {#if cause?.input_excerpt}<blockquote>{cause.input_excerpt}</blockquote>{/if}
       <ScriptRecallFacts
         bind:this={recallFacts}
         scope={JSON.stringify([

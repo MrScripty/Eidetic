@@ -1,7 +1,8 @@
 <script lang="ts">
   import { ELEMENTS } from '$lib/pages/elements.js';
   import { pageActions, pages } from '$lib/pages/pageSession.svelte.js';
-  import { workspaceLayout } from '$lib/stores/workspaceLayout.svelte.js';
+  import { toCheckCount } from '$lib/stores/toCheck.svelte.js';
+  import { setToCheck, workspaceLayout } from '$lib/stores/workspaceLayout.svelte.js';
   import type { ScriptBlockKind } from '$lib/scriptTypes.js';
 
   const STATUS = {
@@ -12,6 +13,7 @@
     conflict: 'Not saved',
   } as const;
 
+  let toCheck = $derived(toCheckCount());
   let unwritten = $derived(pages.scenes.filter((scene) => !scene.written).length);
 </script>
 
@@ -32,6 +34,11 @@
   {#if unwritten > 0}
     <button type="button" title="Ctrl+J" onclick={pageActions.nextUnwritten}
       >Next unwritten scene ({unwritten})</button
+    >
+  {/if}
+  {#if toCheck > 0}
+    <button type="button" class="check" title="F8" onclick={() => setToCheck(true)}
+      >{toCheck} to check</button
     >
   {/if}
   {#if workspaceLayout.focus}
@@ -80,6 +87,10 @@
   button:disabled {
     color: var(--color-text-muted);
     cursor: default;
+  }
+
+  .check {
+    color: var(--color-warning);
   }
 
   .page {

@@ -8,8 +8,9 @@ This directory contains the scene details panel: the note a clip carries, writin
 |-------------|-------------|
 | `createSelectedTimelineChild.ts` | Existing canonical create-child command and guarded selection after acknowledgement. |
 | `createSelectedTimelineChild.svelte.test.ts` | Delayed selection, same-ID session reset and unmounted editor acknowledgement regressions. |
-| `SceneDetails.svelte` | The panel beside the page: the selected clip, then its review and facts. |
-| `SceneGeneration.svelte` | The one button that asks the AI to write, what it keeps, and why a generation was refused. |
+| `SceneDetails.svelte` | The panel beside the page: the selected clip, anything to check in it, and what it decided. The parts are in `../review`. |
+| `SceneGeneration.svelte` | The one button that asks the AI to write, what it needs and keeps, and why it did not write, with the next step. |
+| `SceneGeneration.ssr.test.ts` | A line or a note is enough, and every refusal names a next step. |
 | `BeatEditor.svelte` | The selected clip: note, generation, planning, neighbours, name and timing. |
 | `contextRequestLifecycle.ts` | Exact committed Notes/node/script-revision cache identity, loading cleanup and stale-response guards. |
 | `contextRequestLifecycle.test.ts` | Exact Notes edits, Notes ABA, manual Refresh interleavings, read failures and empty/selection invalidation. |
@@ -18,7 +19,6 @@ This directory contains the scene details panel: the note a clip carries, writin
 | `BeatPlanningActions.svelte` | Parent-node child-planning action controls. |
 | `AiPromptPreview.svelte` | Raw AI prompt context preview. |
 | `ScriptBlockTypeEvidence.svelte` | Original/current owned screenplay type and exact consumed text in targeted review. |
-| `ScriptImpactNotice.svelte` | Read-only Needs review notice with changed/deleted input explanations and historical excerpts. |
 | `ScriptImpactReview.svelte` | Targeted provider preview and existing propagation proposal text review with explicit accept/reject actions. |
 | `ScriptTimelineNotesEvidence.svelte` | Exact original/current selected clip Notes and owned revision disclosure in targeted review. |
 | `ScriptTimelineNotesEvidence.ssr.test.ts` | Exact Unicode/whitespace, clearing, ABA, unknown receipt and Notes cause rendering. |
@@ -28,7 +28,7 @@ This directory contains the scene details panel: the note a clip carries, writin
 | `scriptRecallSelection.fixture.ts` | Synthetic test-only recalled evidence fixture. |
 | `scriptRecallSelection.test.ts`, `scriptRecallDraft.client.test.ts` | Selector validation, exact copied custody, target/session retirement and actual browser rune proxy coverage. |
 | `ScriptRecallFacts.ssr.test.ts`, `scriptRecallPreview.svelte.test.ts` | Unsupported-evidence rendering and actual command/store draft/pending preservation with labelled fixture data. |
-| `scriptImpactNotice.ts` | Human-readable labels for the typed input review causes. |
+| `scriptImpactNotice.ts` | What changed since a scene was written: `whatChanged` in the writer's words, and `scriptImpactCauseLabel` with the exact input for the detailed review. |
 | `ChildPlanReview.svelte` | Explicit timeline-plan preview, proposed outlines and exact saved screenplay/Bible evidence. |
 | `ChildPlanBibleEvidence.svelte` | Historical consumed Bible fields/revisions, node names, effective timed facts, unresolved identities and untimed graph connections; no current-state fetch. |
 | `ChildPlanBibleEvidence.ssr.test.ts` | Original receipt rendering, safe values, absent/empty evidence, timed unknowns and typed graph/fact provenance. |

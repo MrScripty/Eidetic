@@ -1,19 +1,14 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import type { NodeId, StoryNode } from '$lib/timelineTypes.js';
   import type {
     SelectedNodeEditorNode,
     SelectedNodeEditorSummary,
   } from '$lib/selectedNodeEditorTypes.js';
-  import {
-    editorState,
-    startBatchGeneration,
-    setBatchTotalCount,
-    getEditorSessionGeneration,
-  } from '$lib/stores/editor.svelte.js';
+  import { editorState, getEditorSessionGeneration, isWriting } from '$lib/stores/editor.svelte.js';
   import { zoomToRange } from '$lib/stores/timeline.svelte.js';
   import { getChildPlanListProjection } from '$lib/projectionApi.js';
-  import { generateBatch, generateChildren, getAiContext } from '$lib/api.js';
+  import { generateChildren, getAiContext } from '$lib/api.js';
   import {
     applyTimelineChildrenCommand,
     applyTimelineNodeLockCommand,
@@ -22,7 +17,10 @@
     refreshSelectedNodeEditorProjection,
     selectedNodeEditorProjectionState,
   } from '$lib/stores/selectedNodeEditorProjection.svelte.js';
-  import { pages, savePages } from '$lib/pages/pageSession.svelte.js';
+  import { pages } from '$lib/pages/pageSession.svelte.js';
+  import type { NextStep } from '$lib/generationProblem.js';
+  import { openFill } from '$lib/stores/fillRun.svelte.js';
+  import { openAiSettings } from '$lib/stores/workspaceLayout.svelte.js';
   import { generateScene } from '$lib/stores/generation.js';
   import { getSessionTimelineNotesDraft } from '$lib/stores/timelineNotesSession.svelte.js';
   import SceneGeneration from './SceneGeneration.svelte';
@@ -43,6 +41,9 @@
   import './beatEditor.css';
   import { createSelectedTimelineChild } from './createSelectedTimelineChild.js';
   import { scriptDocumentProjectionState } from '$lib/stores/scriptDocumentProjection.svelte.js';
+
+  /** What there is to check and correct goes under the note and the button. */
+  let { children }: { children?: Snippet } = $props();
 
   const childPlanReview = createChildPlanReview({
     owner: () => ({ nodeId: editorState.selectedNodeId, session: getEditorSessionGeneration() }),
@@ -72,10 +73,8 @@
   });
 
   let isGenerating = $derived(
-    (editorState.streamingNodeId != null &&
-      editorState.streamingNodeId === editorState.selectedNodeId) ||
-      (editorState.batchParentNodeId != null &&
-        editorState.batchParentNodeId === editorState.selectedNodeId),
+    editorState.streamingNodeId != null &&
+      editorState.streamingNodeId === editorState.selectedNodeId,
   );
   let selectedProjection = $derived(selectedNodeEditorProjectionState.projection?.payload ?? null);
   let selectedProjectionNode = $derived(selectedProjection?.node ?? null);
@@ -106,12 +105,14 @@
       (noteDraft?.state.base ? noteDraft.state.notes : selectedProjectionNode?.notes) ?? ''
     ).trim() !== '',
   );
-  let writing = $derived(
-    editorState.streamingNodeId !== null || editorState.batchParentNodeId !== null,
+  let hasOwnLine = $derived(
+    pages.scenes.some((item) => item.nodeId === editorState.selectedNodeId && item.hasWriterText),
   );
-  let error = $derived(
+  let hasSomethingToGoOn = $derived(hasNote || hasOwnLine);
+  let writing = $derived(isWriting());
+  let problem = $derived(
     editorState.lastGenerationNodeId === editorState.selectedNodeId
-      ? editorState.generationError
+      ? editorState.generationProblem
       : null,
   );
 
@@ -311,25 +312,16 @@
 
   async function handleGenerate() {
     if (!editorState.selectedNodeId || !selectedNodeIsReady()) return;
-    if (selectedNodeIsLocked() || !hasNote || writing) return;
+    if (selectedNodeIsLocked() || !hasSomethingToGoOn || writing) return;
     const nodeId = editorState.selectedNodeId;
     if (!(await saveNote()) || editorState.selectedNodeId !== nodeId) return;
+    await generateScene(nodeId);
+  }
 
-    if (hasChildren) {
-      startBatchGeneration(editorState.selectedNodeId);
-      try {
-        if (!(await savePages())) throw new Error('Your latest changes are not saved yet.');
-        const result = await generateBatch(nodeId);
-        setBatchTotalCount(result.child_count);
-      } catch (error) {
-        editorState.batchParentNodeId = null;
-        editorState.generationError =
-          error instanceof Error ? error.message : 'The AI did not start.';
-      }
-      return;
-    }
-
-    await generateScene(editorState.selectedNodeId);
+  function handleNextStep(step: NextStep) {
+    if (step === 'ai_settings') openAiSettings();
+    else if (step === 'unlock') void handleToggleLock();
+    else document.querySelector<HTMLElement>('.notes-input')?.focus();
   }
 
   async function handleGenerateChildren() {
@@ -360,17 +352,34 @@
     <div>
       <TimelineNotesEditor node={selectedProjectionNode} />
     </div>
-    <SceneGeneration
-      {hasNote}
-      locked={node.locked}
-      generating={isGenerating}
-      busyElsewhere={writing && !isGenerating}
-      {childLevelName}
-      {hasChildren}
-      tokenCount={editorState.streamingTokenCount}
-      {error}
-      ongenerate={() => void handleGenerate()}
-    />
+    {#if hasChildren}
+      <div class="missing">
+        <button
+          type="button"
+          class="quiet-button"
+          disabled={writing}
+          onclick={() => openFill(node.id)}>Write the missing scenes in {node.name}</button
+        >
+        <p>
+          {writing
+            ? 'The AI is writing. Wait for it to finish, or stop it.'
+            : 'You see what will be written before it starts.'}
+        </p>
+      </div>
+    {:else}
+      <SceneGeneration
+        {hasSomethingToGoOn}
+        level={node.level.toLowerCase()}
+        locked={node.locked}
+        generating={isGenerating}
+        busyElsewhere={writing && !isGenerating}
+        tokenCount={editorState.streamingTokenCount}
+        {problem}
+        ongenerate={() => void handleGenerate()}
+        onnext={handleNextStep}
+      />
+    {/if}
+    {@render children?.()}
 
     {#if childLevelName}
       <BeatPlanningActions

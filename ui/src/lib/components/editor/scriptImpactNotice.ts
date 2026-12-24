@@ -1,5 +1,45 @@
 import type { ScriptImpactCause } from '$lib/scriptTypes.js';
 
+/** What changed since a scene was written, as the writer would say it. `scene` names the input's. */
+export function whatChanged(cause: ScriptImpactCause, scene?: string): string {
+  const { input, reason, dependency_id: id } = cause;
+  const removed = reason === 'deleted';
+  const happened = removed ? 'was removed' : 'changed';
+  if (reason === 'context_changed') {
+    return id.endsWith('.bible_context')
+      ? 'Other bible entries now belong with this scene.'
+      : 'The scenes around this one changed.';
+  }
+  switch (input.kind) {
+    case 'timeline_node':
+      if (id.endsWith('.arc_membership')) return 'The arcs this scene belongs to changed.';
+      if (id.endsWith(`.timeline_title.${input.node_id}`)) {
+        return removed ? 'A clip it was written from was removed.' : 'The name of a clip changed.';
+      }
+      if (id.endsWith(`.ancestor_notes.${input.node_id}`)) {
+        return `The note of the part this scene is in ${happened}.`;
+      }
+      return `The note of this scene ${happened}.`;
+    case 'story_arc_field':
+      if (id.endsWith(`.arc_description_applicability.${input.arc_id}`)) {
+        return 'An arc of this scene now has a description.';
+      }
+      return `The ${input.field === 'arc_type' ? 'type' : input.field} of an arc ${happened}.`;
+    case 'bible_field':
+      return `The ${input.field_key.replaceAll('_', ' ')} of a bible entry ${happened}.`;
+    case 'bible_node':
+      return removed ? 'A bible entry was removed.' : 'The name of a bible entry changed.';
+    case 'bible_edge':
+      return `A connection in the bible ${happened}.`;
+    case 'script_block':
+    case 'script_segment':
+      return scene
+        ? `You changed ${scene} after this was written.`
+        : `A scene next to this one ${happened}.`;
+  }
+}
+
+/** The exact input, for the detailed review. */
 export function scriptImpactCauseLabel(cause: ScriptImpactCause): string {
   if (cause.input.kind === 'timeline_node' && cause.dependency_id.endsWith('.arc_membership'))
     return 'Story arc assignment changed.';
