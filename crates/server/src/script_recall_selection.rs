@@ -53,11 +53,18 @@ pub(crate) fn append(
             .iter()
             .find(|field| field.part_key == fact.part_key && field.field_key == fact.field_key)
             .ok_or_else(refused)?;
-        if field.source
-            != (BibleRecallFieldSource::Baseline {
-                field_id: fact.field_id.clone(),
-                revision_event_id: fact.revision_event_id,
-            })
+        // A field that also has timed values is shown at its baseline, but the
+        // writer has not said which value holds here.
+        let varies = node
+            .unresolved_timed_fields
+            .iter()
+            .any(|timed| timed.part_key == fact.part_key && timed.field_key == fact.field_key);
+        if varies
+            || field.source
+                != (BibleRecallFieldSource::Baseline {
+                    field_id: fact.field_id.clone(),
+                    revision_event_id: fact.revision_event_id,
+                })
         {
             return Err(refused());
         }

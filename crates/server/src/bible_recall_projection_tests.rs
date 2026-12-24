@@ -302,7 +302,11 @@ fn temporal_resolution_carries_exact_assertions_and_separate_snapshot_clocks() {
     let metadata = snapshot(&mut conn, "Opening", 1000, "summary", Some("Wet shoes"));
     snapshot(&mut conn, "Future", 2000, "motivation", Some("Witness"));
     let unknown = load(&conn, &query()).unwrap();
-    assert!(unknown.payload.nodes[0].fields.is_empty());
+    assert_eq!(unknown.payload.nodes[0].fields.len(), 1);
+    assert_eq!(
+        unknown.payload.nodes[0].fields[0].value,
+        FieldValue::Text("Dry".into())
+    );
     assert_eq!(unknown.payload.nodes[0].unresolved_timed_fields.len(), 3);
     assert!(!serde_json::to_string(&unknown).unwrap().contains("Rain"));
     let mut q = query();

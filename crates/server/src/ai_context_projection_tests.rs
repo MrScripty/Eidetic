@@ -64,16 +64,16 @@ fn ai_context_projection_uses_bounded_render_graph_defaults() {
 }
 
 #[test]
-fn prompt_withholds_unmapped_time_and_does_not_leak_future_facts() {
+fn prompt_keeps_baseline_at_unknown_time_and_does_not_leak_future_facts() {
     let mut conn = Connection::open_in_memory().unwrap();
     seed_graph(&mut conn);
     let id = NodeId::new();
     let unknown = load_ai_bible_context_projection(&conn, id, None).unwrap();
     let mut prompt = String::new();
     crate::ai_bible_context_prompt::append_bible_context(&mut prompt, &unknown);
-    assert!(prompt.contains("Unresolved timed field: profile.tagline"));
+    assert!(prompt.contains("profile.tagline: Reluctant detective"));
+    assert!(prompt.contains("profile.tagline above is the starting value; it changes later."));
     assert!(!prompt.contains("Rain-soaked"));
-    assert!(!prompt.contains("Reluctant detective"));
 
     let before = load_ai_bible_context_projection(&conn, id, Some(999)).unwrap();
     prompt.clear();

@@ -312,8 +312,9 @@ Saved-project listings read modification metadata from project.db, so editing an
 - Generation and preview accept an optional explicit fictional `story_time_ms`.
   Snapshot fields resolve independently at or before it. Conflicting values at
   the latest effective timestamp stop context construction. A cleared value is
-  withheld as unknown until a later assertion. With no time scope, every field
-  that has timed assertions is withheld, including its otherwise untimed default.
+  withheld as unknown until a later assertion. With no time scope, a field keeps
+  its untimed baseline and is also listed as varying, so adding a timed value
+  never hides the baseline. A timed field without a baseline stays unknown.
   These read-side rules do not rewrite canonical facts or edit history. Batch
   generation still has no clip-specific world-time mapping and withholds timed
   fields; a shared parent time is not silently assigned to child scenes.
