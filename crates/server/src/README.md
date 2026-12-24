@@ -281,7 +281,8 @@ Saved-project listings read modification metadata from project.db, so editing an
   not prune the registry.
 - Create/load flush the outgoing session directly before replacing its document.
   Save As flushes/reloads the source database, preserving committed timeline/arcs
-  over its stale mirror, and copies that snapshot with the current document blob.
+  over its stale mirror, then copies the whole file with SQLite's backup: bible,
+  story facts, script and history included. A failed copy leaves no file.
   Serialization/write/read failures prevent active-session publication. Autosave
   skips writes when serialization fails, preserving the last stored document.
   Save compares the active owner's freshly validated canonical identity with

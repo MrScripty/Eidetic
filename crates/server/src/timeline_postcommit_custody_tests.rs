@@ -341,7 +341,7 @@ async fn queued_command_rejects_save_as_without_writing_either_database() {
     save.unwrap();
     assert!(matches!(edit.unwrap_err(), BackendError::Conflict(_)));
     assert_eq!(history(&fixture.path_a), before);
-    assert!(history(&path_c)[0].is_empty());
+    assert_eq!(history(&path_c), before);
     assert_eq!(fixture.state.project_database.active_path(), Some(path_c));
     fixture.finish().await;
 }
@@ -576,6 +576,25 @@ async fn transition_reopen_keeps_committed_notes_in_sqlite_and_document() {
     fixture.finish().await;
 }
 
+fn table_sizes(path: &std::path::Path) -> Vec<(String, i64)> {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    names
+        .into_iter()
+        .map(|name| {
+            let sql = format!("SELECT COUNT(*) FROM \"{name}\"");
+            let rows = conn.query_row(&sql, [], |row| row.get(0)).unwrap();
+            (name, rows)
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn transition_save_as_copies_committed_source_timeline_and_document() {
     let fixture = Fixture::new().await;
@@ -636,8 +655,9 @@ async fn transition_save_as_copies_committed_source_timeline_and_document() {
         "committed source notes"
     );
     assert_eq!(history(&fixture.path_a), history_a);
-    // Save As copies the current project snapshot, not its command history.
-    assert!(history(&path_c)[0].is_empty());
+    // Save As copies the whole project: every table, with its rows.
+    assert_eq!(history(&path_c), history_a);
+    assert_eq!(table_sizes(&path_c), table_sizes(&fixture.path_a));
     ydoc::load_doc(&fixture.state.doc_tx, blob_c.unwrap())
         .await
         .unwrap();
@@ -1017,7 +1037,7 @@ async fn assert_same_project_aliases_preserve_custody(fixture: Fixture, spelling
     .unwrap();
     assert_ne!(*fixture.state.project_session_id.lock(), session_id);
     assert_eq!(history(&fixture.path_a), edited_history);
-    assert!(history(&destination)[0].is_empty());
+    assert_eq!(history(&destination), edited_history);
     let (saved_project, saved_blob) = crate::persistence::load_project(&destination)
         .await
         .unwrap();

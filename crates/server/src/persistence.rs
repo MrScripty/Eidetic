@@ -256,6 +256,36 @@ fn save_project_sync(
     Ok(())
 }
 
+/// Copy a whole project file, story bible, script and history included, to a path
+/// that must not exist yet. A failed copy leaves nothing behind.
+pub(crate) async fn copy_project(source: &Path, destination: &Path) -> Result<(), String> {
+    let (source, destination) = (source.to_path_buf(), destination.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        if let Some(parent) = destination.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir error: {e}"))?;
+        }
+        std::fs::File::create_new(&destination).map_err(|e| format!("create copy: {e}"))?;
+        let copied = copy_database(&source, &destination).map_err(|e| format!("copy error: {e}"));
+        if copied.is_err() {
+            // This call created the file, so nothing of the writer's is in it.
+            let _ = std::fs::remove_file(&destination);
+        }
+        copied
+    })
+    .await
+    .map_err(|e| format!("spawn_blocking error: {e}"))?
+}
+
+fn copy_database(source: &Path, destination: &Path) -> rusqlite::Result<()> {
+    let source = crate::sqlite::open_write_connection(source)?;
+    let mut copy = Connection::open(destination)?;
+    rusqlite::backup::Backup::new(&source, &mut copy)?.run_to_completion(
+        1024,
+        std::time::Duration::from_millis(5),
+        None,
+    )
+}
+
 fn arcs_for_project_save(conn: &Connection, project: &Project) -> Result<Vec<StoryArc>, String> {
     let persisted_arcs =
         crate::story_arc_store::load_arcs(conn).map_err(|e| format!("load persisted arcs: {e}"))?;
