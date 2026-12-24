@@ -19,6 +19,11 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
     spec.loader.exec_module(driver)
 
 
+def shown(scene):
+    """A scene as a prompt shows it: every saved line whole, on its own lines."""
+    return ''.join(f'\n{text}\n' for _, text in scene)
+
+
 class ChildProviderTests(unittest.TestCase):
     def setUp(self):
         driver.ChildProvider.records.clear()
@@ -43,10 +48,10 @@ class ChildProviderTests(unittest.TestCase):
     def test_exact_current_saved_blocks_and_bible_required_once_per_plan(self):
         fact = f'profile.tagline: {driver.bible.BLUE}'
         for manual, name in [(driver.MIDNIGHT, 'Midnight departure'), (driver.MORNING, 'Morning departure')]:
-            for missing in [manual, fact, driver.ui.PROPOSED_TEXT]:
-                text = '\n'.join(value for value in [manual, fact, driver.ui.PROPOSED_TEXT] if value != missing)
+            for missing in [*(f'\n{text}\n' for _, text in manual), fact, driver.ui.PROPOSED_TEXT]:
+                text = '\n'.join([shown(manual), fact, driver.ui.PROPOSED_TEXT]).replace(missing, '')
                 self.assertEqual(self.request(text)[0], 422)
-            text = '\n'.join([manual, fact, driver.ui.PROPOSED_TEXT])
+            text = '\n'.join([shown(manual), fact, driver.ui.PROPOSED_TEXT])
             status, data = self.request(text)
             self.assertEqual(status, 200)
             children = json.loads(json.loads(data)['choices'][0]['message']['content'])
@@ -60,7 +65,7 @@ class ChildProviderTests(unittest.TestCase):
         self.assertTrue(all(record['real_model'] is False for record in driver.ChildProvider.records))
 
     def test_prior_bible_stream_fixture_is_preserved(self):
-        context = driver.ui.MANUAL_TEXT + '\nprofile.tagline: ' + driver.bible.RED
+        context = shown(driver.ui.MANUAL) + '\nprofile.tagline: ' + driver.bible.RED
         status, data = self.request(context, stream=True)
         self.assertEqual(status, 200)
         self.assertIn('data: [DONE]', data)
@@ -84,19 +89,6 @@ class ChildProviderTests(unittest.TestCase):
         with patch.object(driver.ui.GLib, 'Error', type('NativeError', (Exception,), {}), create=True):
             with self.assertRaisesRegex(ValueError, 'unrelated failure'):
                 driver.ui.wait_for('root', check)
-
-
-class ReadableCaptureGeometryTests(unittest.TestCase):
-    def test_rejects_partially_clipped_or_empty_text_even_when_native_showing(self):
-        frame = (280, 180, 1114, 568)
-        self.assertTrue(driver.inside_writing_area((300, 200, 250, 12), frame))
-        for rect in [(279, 200, 250, 12), (1000, 200, 250, 12), (300, 170, 250, 12), (300, 560, 250, 12), (300, 200, 0, 12)]:
-            self.assertFalse(driver.inside_writing_area(rect, frame))
-
-    def test_only_the_supported_editor_script_divider_is_selected(self):
-        self.assertTrue(driver.is_editor_divider((280, 320, 834, 6), 1440, 960))
-        self.assertFalse(driver.is_editor_divider((0, 566, 1440, 6), 1440, 960))
-        self.assertFalse(driver.is_editor_divider((1114, 20, 6, 548), 1440, 960))
 
 
 if __name__ == '__main__':

@@ -21,12 +21,12 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
 
 def row(id, text):
     return ('script.document.main', 'segment.' + id, 'block.' + id,
-            '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 0, 1000, text)
+            '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 0, 1000, 'action', text)
 
 
 def user(rows, extra=''):
     return (driver.NOTES + "profile.tagline: Mara's umbrella is blue.\n" + extra
-            + driver.HEADER + driver.serialized_blocks(rows) + driver.SUFFIX)
+            + driver.serialized_blocks(rows) + 'Instructions.\n' + driver.SCENE)
 
 
 class CanonicalProviderTests(unittest.TestCase):
@@ -58,7 +58,7 @@ class CanonicalProviderTests(unittest.TestCase):
                 self.assertEqual(send(bad)[0], 422)
             self.assertEqual(send(user(first), stream=False)[0], 422)
             self.assertEqual(send(user(first))[0], 200)
-            recap = driver.RECAP
+            recap = f'Generate a scene recap for this screenplay beat:\n{driver.OUTPUT}\n\n{driver.ANCHOR.rstrip()}\n'
             self.assertEqual(send(recap.replace(driver.OUTPUT, driver.HUMAN))[0], 422)
             self.assertEqual(send(recap)[0], 200)
             self.assertEqual(send(recap)[0], 422)

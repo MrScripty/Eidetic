@@ -8,23 +8,22 @@ The loopback HTTP responses are synthetic and do not qualify model quality.
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
     'recovery_capture', Path(__file__).with_name('qualify-child-plan-recovery.py'))
 recovery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(recovery)
-bible = recovery.memory.bible
+memory = recovery.memory
+bible = memory.bible
 ui = bible.ui
 GOLD = "Mara's umbrella is gold."
 GOLD_SCREENPLAY = 'EXT. STATION - NIGHT\n\nEli spots Mara and her gold umbrella.'
-STALE = 'Child plan story context changed; generate and review a fresh plan before accepting'
 EDGE = 'Mara trusts Eli'
 
 
 def expected_context(user, fact):
-    return (f'profile.tagline: {fact}' in user and ui.MANUAL_TEXT in user
+    return (f'profile.tagline: {fact}' in user and ui.contains_scene(user, ui.MANUAL)
             and ui.PROPOSED_TEXT in user and EDGE in user
             and 'qualification.mara' in user and 'qualification.eli' in user)
 
@@ -96,10 +95,10 @@ def stored_memory(database, plan_id):
         (plan_id,))
     if len(rows) != 1:
         raise RuntimeError('Expected one original pending-plan receipt')
-    memory = json.loads(rows[0][0]).get('memory')
-    if not isinstance(memory, dict) or not isinstance(memory.get('bible'), dict):
+    receipt = json.loads(rows[0][0]).get('memory')
+    if not isinstance(receipt, dict) or not isinstance(receipt.get('bible'), dict):
         raise RuntimeError('Missing original Bible custody')
-    return memory
+    return receipt
 
 
 def require_refusal_unchanged(before, after):
@@ -115,7 +114,7 @@ def saved_script_and_placement(database):
 
 def native_receipt(application, window, value, revision):
     review = ui.wait_for('original child review', lambda: ui.reveal(application,
-        lambda n: n.name == 'Review proposed timeline children'))
+        lambda n: n.name == memory.REVIEW))
     # Replacing the pending plan can preserve the existing native details state.
     # Open only when its recorded region is absent, never blindly toggle closed.
     if ui.reveal(review, lambda n: n.name == 'Recorded Bible evidence') is None:
@@ -132,87 +131,33 @@ def native_receipt(application, window, value, revision):
         'source': 'original saved receipt; no current Bible hydration'}
 
 
-def readable_gold_screenplay(application, window, evidence):
-    geometry = {key: int(value) for key, value in (line.split('=', 1) for line in
-        ui.command('xdotool', 'getwindowgeometry', '--shell', window).splitlines())}
-    def divider():
-        return ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels' and recovery.memory.is_editor_divider(
-                tuple(n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)), geometry['WIDTH'], geometry['HEIGHT']))
-    control = ui.wait_for('existing editor panel resize control', divider)
-    before = tuple(control.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-    ui.click_control(control, window)
-    ui.command('xdotool', 'key', '--clearmodifiers', *(['Up'] * 7))
-    after = ui.wait_for('supported expanded writing area', lambda: tuple(divider().queryComponent().getExtents(
-        ui.pyatspi.XY_SCREEN)) if divider() and divider().queryComponent().getExtents(ui.pyatspi.XY_SCREEN)[1] < before[1] else None)
-    saved = ui.wait_for('saved Gold block', lambda: ui.screenplay_block(application,
-        'Eli spots Mara and her gold umbrella.'))
-    saved.queryComponent().scrollTo(ui.pyatspi.SCROLL_TOP_LEFT)
-    def exact_ranges():
-        application.clear_cache()
-        bottom_control = ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels' and n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)[2] >= geometry['WIDTH'] - 10)
-        if bottom_control is None:
-            return None
-        frame = (after[0], after[1] + after[3], after[0] + after[2],
-            bottom_control.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)[1])
-        block = next((n for n in ui.walk(application) if n.name == 'Screenplay block'
-            and any('Eli spots Mara and her gold umbrella.' in ui.text_of(child) for child in ui.walk(n))), None)
-        if block is None:
-            return None
-        ranges = {}
-        for node in ui.walk(block):
-            value = ui.text_of(node).strip()
-            if value not in GOLD_SCREENPLAY.splitlines() or not value or not ui.visible(node):
-                continue
-            try:
-                bounds = tuple(node.queryText().getRangeExtents(0, len(value), ui.pyatspi.XY_SCREEN))
-            except NotImplementedError:
-                continue
-            if recovery.memory.inside_writing_area(bounds, frame):
-                ranges[value] = list(bounds)
-        return {'bounds': list(frame), 'saved_text_ranges': ranges} if len(ranges) == 2 else None
-    observed = ui.wait_for('both exact Gold screenplay lines inside native writing area', exact_ranges)
-    evidence['bible_child_plan']['readable_final_screenplay'] = {
-        'supported_actions': ['Resize panels keyboard Up', 'AT-SPI SCROLL_TOP_LEFT'],
-        'editor_divider_before': list(before), 'editor_divider_after': list(after), **observed}
-
-
 def child_flow(application, window, database, fixture, evidence, checkpoint, capture):
     parent = fixture['b']['id']
     original_fact = bible.fact(database)
     baseline = saved_script_and_placement(database)
-    if original_fact[0] != bible.BLUE:
+    manual = ui.blocks(database, fixture['a']['id'])
+    if original_fact[0] != bible.BLUE or ui.saved_scene(database, fixture['a']['id']) != ui.MANUAL:
         raise RuntimeError('Expected already accepted Blue screenplay/Bible flow')
 
     def plans():
-        return ui.query(database, 'SELECT id,status FROM child_plans WHERE parent_node_id=? ORDER BY rowid', (parent,))
-
-    def generate():
-        control = ui.wait_for('child planning control', lambda: ui.reveal(application,
-            lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and n.name in ('Plan Beats', 'Replan Beats')
-            and n.getState().contains(ui.pyatspi.STATE_ENABLED)))
-        ui.click_control(control, window)
-
-    def review_child(name):
-        return ui.reveal(application, lambda n: n.name == 'Review proposed timeline children'
-            and any(name in ui.text_of(child) for child in ui.walk(n)))
+        return memory.saved_plans(database, parent)
 
     # Inspect the seeded relationship in the actual existing Bible detail UI.
     # Setup is explicitly public-service authored; this is native inspection.
+    ui.bible_field(application, window, 'Mara', bible.BLUE)
     relationship = ui.wait_for('native Bible relationship control', lambda: ui.reveal(application,
         relationship_control))
     evidence['bible_graph_inspection'] = {**fixture['relationship_setup'],
         'native_label_inspected': True, 'native_edge_authoring': False,
         'native_control_accessible_name': relationship.name,
-        'native_control_bounds': list(relationship.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)),
+        'native_control_bounds': ui.bounds(relationship),
         'destructive_control_clicked': False}
     checkpoint('existing graph relationship inspected in native Bible detail')
     capture('eidetic-bible-relationship-inspected.png')
 
-    generate()
+    memory.plan_beats(application, window)
     initial = ui.wait_for('Blue pending plan', lambda: next((r for r in plans() if r[1] == 'pending'), None))
-    ui.wait_for('Blue child proposal visible', lambda: review_child('Blue departure'))
+    ui.wait_for('Blue child proposal visible', lambda: memory.review_proposal(application, 'Blue departure'))
     receipt = stored_memory(database, initial[0])
     original_evidence = native_receipt(application, window, bible.BLUE, original_fact[1])
     if saved_script_and_placement(database) != baseline:
@@ -225,28 +170,20 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
 
     # Close and recover the same saved proposal, qualifying historical custody.
     ui.reveal_button(application, 'Close preview', window)
-    ui.wait_for('child preview closed', lambda: not any(n.name == 'Review proposed timeline children' for n in ui.walk(application)))
+    ui.wait_for('child preview closed', lambda: memory.review_closed(application))
     before_read = recovery.database_snapshot(database)
     requests_before = list(BiblePlanProvider.records)
-    ui.reveal_button(application, 'Review saved timeline plans', window)
-    ui.reveal_button(application, 'Review plan 1', window)
-    ui.wait_for('recovered Blue proposal visible', lambda: review_child('Blue departure'))
+    memory.reopen_only_plan(application, window, 'Blue departure')
     native_receipt(application, window, bible.BLUE, original_fact[1])
     recovery.require_read_only_recovery(before_read, recovery.database_snapshot(database),
         requests_before, list(BiblePlanProvider.records))
     evidence['bible_child_plan']['recovery_retained_original_evidence_without_writes_or_provider_call'] = True
 
-    field = ui.wait_for('current Blue Bible field', lambda: ui.reveal(application,
-        lambda n: n.getState().contains(ui.pyatspi.STATE_EDITABLE) and ui.text_of(n) == bible.BLUE))
-    ui.type_text(field, window, GOLD)
-    save = ui.wait_for('associated Bible fact Save', lambda: bible.save_fact_control(application, field))
-    ui.click_control(save, window)
-    edited = ui.wait_for('exact canonical Gold fact', lambda: bible.fact(database)
-        if bible.fact(database)[0] == GOLD and bible.fact(database)[1] != original_fact[1] else None)
+    edited = bible.edit_fact(application, window, database,
+        ui.bible_field(application, window, 'Mara', bible.BLUE), GOLD)
     if saved_script_and_placement(database) != baseline:
         raise RuntimeError('Bible-only edit changed screenplay, placement or their revisions')
-    ui.wait_for('downstream screenplay review after Gold edit', lambda: ui.reveal(application,
-        lambda n: 'Bible fact profile.tagline changed.' in ui.text_of(n)))
+    ui.review_cause(application, window, 'Bible fact profile.tagline changed.')
     # Already-open disclosure is historical: reveal its original value without toggling.
     ui.wait_for('original Blue fact remains in pending review', lambda: ui.reveal(application,
         lambda n: n.name == 'Recorded Bible evidence'
@@ -259,21 +196,21 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
     before_refusal = recovery.database_snapshot(database)
     ui.reveal_button(application, 'Accept timeline plan', window)
     ui.wait_for('exact Bible-stale acceptance refusal', lambda: ui.reveal(application,
-        lambda n: ui.text_of(n).strip() == STALE))
+        lambda n: ui.text_of(n).strip() == memory.STALE))
     after_refusal = recovery.database_snapshot(database)
     require_refusal_unchanged(before_refusal, after_refusal)
     if plans()[0] != initial:
         raise RuntimeError('Stale plan did not stay pending')
-    evidence['bible_child_plan'].update(stale_refusal=STALE,
+    evidence['bible_child_plan'].update(stale_refusal=memory.STALE,
         database_before_refusal=before_refusal, database_after_refusal=after_refusal,
         bible_only_stale_acceptance_refused_without_writes=True)
     checkpoint('Bible-only drift refuses old timeline acceptance with no SQLite writes')
     capture('eidetic-bible-plan-refused.png')
 
-    generate()
+    memory.plan_beats(application, window)
     fresh = ui.wait_for('fresh Gold pending plan', lambda: next((r for r in plans()
         if r[0] != initial[0] and r[1] == 'pending'), None))
-    ui.wait_for('Gold child proposal visible', lambda: review_child('Gold departure'))
+    ui.wait_for('Gold child proposal visible', lambda: memory.review_proposal(application, 'Gold departure'))
     fresh_receipt = stored_memory(database, fresh[0])
     native_receipt(application, window, GOLD, edited[1])
     evidence['bible_child_plan']['fresh_original_receipt'] = fresh_receipt
@@ -286,57 +223,54 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
     if {key: now[key] for key in ('blocks', 'segments')} != before_accept or bible.fact(database) != edited:
         raise RuntimeError('Timeline acceptance rewrote screenplay or Bible canon')
     rendered = ui.wait_for('accepted Gold departure timeline clip', lambda:
-        ui.native_timeline_clip(application, 'Gold departure', window))
+        ui.timeline_clip(application, 'Gold departure'))
     ui.wait_for('separate screenplay review remains after timeline acceptance', lambda: ui.reveal(application,
         lambda n: n.name == 'Screenplay needs review'))
     evidence['bible_child_plan'].update(fresh_plan_id=fresh[0], fresh_explicit_timeline_acceptance=True,
         canonical_screenplay_and_bible_preserved=True, screenplay_review_remained=True,
-        accepted_child_native_bounds=list(rendered[1]))
+        accepted_child_native_bounds=ui.bounds(rendered))
     checkpoint('explicit Gold timeline acceptance preserves saved Blue screenplay and its review')
     capture('eidetic-bible-plan-accepted-review.png')
 
     # Complete the independent existing screenplay review with its own acceptance.
+    ui.open_proposals(application, window)
     ui.reveal_button(application, 'Preview update', window)
     proposal = ui.wait_for('Gold targeted screenplay preview', lambda: next((r for r in ui.query(database,
         'SELECT id,status,proposed_text FROM propagation_proposals WHERE proposed_text=?', (GOLD_SCREENPLAY,))
         if r[1] == 'pending'), None))
-    if ui.blocks(database, parent)[0][1] != ui.PROPOSED_TEXT:
+    if ui.saved_scene(database, parent) != [('action', ui.PROPOSED_TEXT)]:
         raise RuntimeError('Gold preview replaced saved Blue screenplay')
     ui.wait_for('exact Gold proposed screenplay visible', lambda: ui.reveal(application,
         lambda n: n.name == 'Proposed text' and ui.text_of(n) == GOLD_SCREENPLAY))
     checkpoint('independent Gold screenplay preview; saved Blue text retained')
     capture('eidetic-bible-gold-screenplay-preview.png')
     ui.reveal_button(application, 'Accept update', window)
-    accepted = ui.wait_for('explicitly accepted Gold screenplay', lambda: next((r for r in ui.blocks(database, parent)
-        if r[1] == GOLD_SCREENPLAY), None))
-    if ui.blocks(database, fixture['a']['id'])[0][1] != ui.MANUAL_TEXT or bible.fact(database) != edited:
+    accepted = ui.wait_saved('explicitly accepted Gold screenplay', database, parent,
+        [('action', GOLD_SCREENPLAY)])[0]
+    if ui.blocks(database, fixture['a']['id']) != manual or bible.fact(database) != edited:
         raise RuntimeError('Targeted Gold acceptance changed manual source or Bible')
     binding = ui.query(database, 'SELECT r.target_revision_event_id FROM semantic_dependencies d '
         'JOIN semantic_dependency_revisions r ON r.dependency_id=d.id '
-        "WHERE d.target_field_id='qualification.mara.tagline' AND r.source_revision_event_id=?", (accepted[2],))
+        "WHERE d.target_field_id='qualification.mara.tagline' AND r.source_revision_event_id=?", (accepted.revision,))
     if binding != [(edited[1],)]:
         raise RuntimeError('Gold screenplay acceptance omitted fresh fact provenance')
-    ui.wait_for('Gold saved screenplay visible', lambda: ui.screenplay_block(application, 'Eli spots Mara and her gold umbrella.'))
-    ui.wait_for('Gold review cleared after explicit screenplay acceptance', lambda:
-        not any(n.name == 'Screenplay needs review' for n in ui.walk(application)))
+    ui.wait_for('Gold review cleared after explicit screenplay acceptance',
+        lambda: ui.review_cleared(application))
     evidence['bible_child_plan'].update(status='native_bible_child_plan_passed_with_synthetic_http_fixture',
-        separate_gold_screenplay_preview_id=proposal[0], gold_screenplay_revision=accepted[2],
+        separate_gold_screenplay_preview_id=proposal[0], gold_screenplay_revision=accepted.revision,
         independent_explicit_screenplay_acceptance=True, exact_manual_source_preserved=True,
         gold_screenplay_fact_binding=edited[1])
     checkpoint('separate explicit Gold screenplay acceptance refreshes provenance')
     capture('eidetic-bible-gold-screenplay-accepted.png')
-    readable_gold_screenplay(application, window, evidence)
-    ui.wait_for('Gold Bible field remains visible', lambda: ui.reveal(application,
-        lambda n: n.getState().contains(ui.pyatspi.STATE_EDITABLE) and ui.text_of(n) == GOLD))
-    ui.wait_for('accepted Gold departure still visible', lambda: ui.native_timeline_clip(application,
-        'Gold departure', window))
+    evidence['bible_child_plan']['readable_final_screenplay'] = ui.readable_lines(
+        application, window, GOLD_SCREENPLAY.split('\n\n'))
+    ui.bible_field(application, window, 'Mara', GOLD)
+    ui.wait_for('accepted Gold departure still visible', lambda: ui.timeline_clip(application, 'Gold departure'))
     checkpoint('readable saved Gold screenplay with authored Bible and accepted timeline')
     capture('eidetic-bible-story-memory-readable.png')
 
 
 if __name__ == '__main__':
-    if not os.environ.get('EIDETIC_CAPTURE_SOURCE'):
-        raise SystemExit('An exact frozen EIDETIC_CAPTURE_SOURCE is required')
     bible.BibleFactProvider = BiblePlanProvider
     bible.AFTER_ACCEPTANCE = child_flow
     bible.main()

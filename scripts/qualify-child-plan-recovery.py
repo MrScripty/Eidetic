@@ -8,7 +8,6 @@ synthetic fixtures and do not qualify real-model quality.
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import sqlite3
 
@@ -71,45 +70,32 @@ def recover_pending_plan(application, window, database, fixture, evidence, check
     if pending != [(plan_id,)]:
         raise RuntimeError('Native qualification requires one unambiguous pending target plan')
     inputs = stored_screenplay_inputs(database, plan_id)
-    if not any(row['text'] == memory.MIDNIGHT for row in inputs) or not any(
-            row['text'] == ui.PROPOSED_TEXT for row in inputs):
+    if [row['text'] for row in inputs] != [text for _, text in memory.MIDNIGHT] + [ui.PROPOSED_TEXT]:
         raise RuntimeError('Original pending plan omitted exact midnight/source screenplay')
     before, requests_before = database_snapshot(database), provider_records()
 
     checkpoint('close pending child preview and navigate away without applying')
     ui.reveal_button(application, 'Close preview', window)
 
-    def review_absent():
-        application.clear_cache()
-        return not any(n.name == 'Review proposed timeline children' for n in ui.walk(application))
-
-    ui.wait_for('pending preview closed in native UI', review_absent)
+    ui.wait_for('pending preview closed in native UI', lambda: memory.review_closed(application))
+    # Selecting A then B must settle before the next action. The scene details
+    # heading names the clip that is really selected.
     for key in ('a', 'b'):
-        selected = ui.wait_for('native scene navigation ' + key,
-            lambda key=key: ui.native_timeline_clip(application, fixture[key]['name'], window))
-        ui.click_control(selected[0], window, selected[1])
-        # Selecting A then B must settle before the next action. The existing
-        # selected-node editor's heading names the actual selected clip.
-        ui.wait_for('selected editor ' + fixture[key]['name'], lambda key=key: ui.reveal(
-            application, lambda n: n.getRole() == ui.pyatspi.ROLE_HEADING
-            and n.name == fixture[key]['name']))
+        ui.select_clip(application, window, fixture[key]['name'])
 
-    ui.reveal_button(application, 'Review saved timeline plans', window)
-    section = ui.wait_for('saved timeline plans in real UI', lambda: ui.reveal(
-        application, lambda n: n.name == 'Saved timeline plans'
-        and any('Midnight departure' in ui.text_of(child) for child in ui.walk(n))))
+    section = memory.list_saved_plans(application, window, 'Midnight departure')
     evidence['child_plan_recovery'] = {'plan_id': plan_id, 'parent_node_id': parent,
         'original_script_inputs': inputs, 'database_before': before,
         'provider_request_count_before': len(requests_before),
         'route': ['Close preview', 'select another scene', 'reselect target scene',
-                  'Review saved timeline plans', 'Review plan 1'],
+                  'Saved plans', 'Review plan 1'],
         'real_model': False}
     checkpoint('stored pending plan listed after native selection away and back')
     capture('eidetic-child-plan-recovery-list.png')
     ui.reveal_button(section, 'Review plan 1', window)
 
     def recovered_review():
-        section = ui.reveal(application, lambda n: n.name == 'Review proposed timeline children')
+        section = ui.reveal(application, lambda n: n.name == memory.REVIEW)
         if section:
             texts = [ui.text_of(n) for n in ui.walk(section)]
             if any('Midnight departure' in text for text in texts) and any(
@@ -162,8 +148,6 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
 
 
 if __name__ == '__main__':
-    if not os.environ.get('EIDETIC_CAPTURE_SOURCE'):
-        raise SystemExit('An exact frozen EIDETIC_CAPTURE_SOURCE is required')
     memory.bible.BibleFactProvider = memory.ChildProvider
     memory.bible.AFTER_ACCEPTANCE = child_flow
     memory.bible.main()

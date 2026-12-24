@@ -34,7 +34,7 @@ class RecoveryReceiptTests(unittest.TestCase):
             CREATE TABLE script_blocks(id TEXT PRIMARY KEY, text TEXT, revision TEXT);
             CREATE TABLE crdt(id TEXT PRIMARY KEY, state BLOB);
         ''')
-        self.inputs = [{'block_id': 'a', 'text': driver.memory.MIDNIGHT,
+        self.inputs = [{'block_id': 'a', 'text': 'The train leaves at midnight.',
                         'revision_event_id': 'saved-a', 'segment_revision_event_id': 'placement-a'},
                        {'block_id': 'b', 'text': driver.ui.PROPOSED_TEXT,
                         'revision_event_id': 'saved-b', 'segment_revision_event_id': 'placement-b'}]
@@ -42,7 +42,7 @@ class RecoveryReceiptTests(unittest.TestCase):
             ('create', 'ai.child_plan_create', json.dumps({'memory': {'script_inputs': self.inputs}})))
         self.connection.execute('INSERT INTO change_events VALUES(?,?)', ('created', 'create'))
         self.connection.execute('INSERT INTO child_plans VALUES(?,?,?,?)', ('plan', 'b', 'pending', 'created'))
-        self.connection.execute('INSERT INTO script_blocks VALUES(?,?,?)', ('a', driver.memory.MIDNIGHT, 'saved-a'))
+        self.connection.execute('INSERT INTO script_blocks VALUES(?,?,?)', ('a', 'The train leaves at midnight.', 'saved-a'))
         self.connection.execute('INSERT INTO crdt VALUES(?,?)', ('a', b'\x00\xff\x81'))
         self.connection.commit()
 

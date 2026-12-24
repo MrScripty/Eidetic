@@ -21,6 +21,11 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
     spec.loader.exec_module(driver)
 
 
+def shown(scene):
+    """A scene as a prompt shows it: every saved line whole, on its own lines."""
+    return ''.join(f'\n{text}\n' for _, text in scene)
+
+
 class BibleFactProviderTests(unittest.TestCase):
     def test_readonly_fact_checkpoint_works_before_screenplay_schema_exists(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -40,11 +45,11 @@ class BibleFactProviderTests(unittest.TestCase):
         thread.start()
         try:
             for kind, fact, expected in [('generation', driver.RED, driver.ui.GENERATED_TEXT), ('preview', driver.BLUE, driver.ui.PROPOSED_TEXT)]:
-                context = driver.ui.MANUAL_TEXT + '\n' + f'profile.tagline: {fact}' + '\n' + driver.ui.GENERATED_TEXT
+                context = shown(driver.ui.MANUAL) + f'profile.tagline: {fact}' + '\n' + driver.ui.GENERATED_TEXT
                 for valid in [False, True, True]:
                     body = {'stream': True, 'messages': [
                         {'role': 'system', 'content': 'targeted screenplay update' if kind == 'preview' else 'Generate'},
-                        {'role': 'user', 'content': context if valid else driver.ui.MANUAL_TEXT},
+                        {'role': 'user', 'content': context if valid else shown(driver.ui.MANUAL)},
                     ]}
                     connection = HTTPConnection(*server.server_address, timeout=5)
                     connection.request('POST', '/v1/chat/completions', json.dumps(body), {'Content-Type': 'application/json'})

@@ -42,16 +42,16 @@ class SceneOrderProviderTests(unittest.TestCase):
                 return response.status, data
 
             self.assertEqual(send('generation', 'AFCD', '')[0], 200)
-            self.assertEqual(send('preview', 'AFCD', driver.MANUAL + 'context_changed')[0], 422)
-            self.assertEqual(send('preview', 'AFECD', driver.MANUAL + 'context_changed')[0], 422)
+            self.assertEqual(send('preview', 'AFCD', f'\n{driver.MANUAL}\ncontext_changed')[0], 422)
+            self.assertEqual(send('preview', 'AFECD', f'\n{driver.MANUAL}\ncontext_changed')[0], 422)
             self.assertEqual(send('preview', 'FECD', driver.GENERATED + 'context_changed')[0], 422)
-            status, data = send('preview', 'FECD', driver.MANUAL + 'context_changed')
+            status, data = send('preview', 'FECD', f'\n{driver.MANUAL}\ncontext_changed')
             self.assertEqual(status, 200)
             text = ''.join(json.loads(event.removeprefix('data: '))['choices'][0]['delta']['content'] for event in data.strip().split('\n\n')[:-1])
             self.assertEqual(text, driver.PROPOSED)
             driver.ui.require_accepted_preview(provider.records)
             self.assertTrue(all(r['real_model'] is False for r in provider.records))
-            self.assertEqual(send('preview', 'FECD', driver.MANUAL + 'context_changed')[0], 422)
+            self.assertEqual(send('preview', 'FECD', f'\n{driver.MANUAL}\ncontext_changed')[0], 422)
         finally:
             server.shutdown()
             server.server_close()

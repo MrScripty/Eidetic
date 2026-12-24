@@ -24,6 +24,11 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
     spec.loader.exec_module(driver)
 
 
+def shown(scene):
+    """A scene as a prompt shows it: every saved line whole, on its own lines."""
+    return ''.join(f'\n{text}\n' for _, text in scene)
+
+
 class BiblePlanProviderTests(unittest.TestCase):
     def setUp(self):
         driver.BiblePlanProvider.records = []
@@ -46,7 +51,7 @@ class BiblePlanProviderTests(unittest.TestCase):
             return response.headers['Content-Type'], response.read()
 
     def prompt(self, fact):
-        return '\n'.join((f'profile.tagline: {fact}', driver.ui.MANUAL_TEXT,
+        return '\n'.join((f'profile.tagline: {fact}', shown(driver.ui.MANUAL),
             driver.ui.PROPOSED_TEXT, driver.EDGE, 'qualification.mara qualification.eli'))
 
     def test_real_loopback_records_exact_blue_gold_and_independent_screenplay_acceptance(self):
@@ -64,7 +69,7 @@ class BiblePlanProviderTests(unittest.TestCase):
         self.assertTrue(all(r['accepted'] and not r['real_model'] for r in driver.BiblePlanProvider.records))
 
     def test_missing_relationship_or_exact_manual_text_refuses_and_duplicate_is_recorded(self):
-        for missing in (driver.EDGE, driver.ui.MANUAL_TEXT):
+        for missing in (driver.EDGE, driver.ui.MANUAL[1][1]):
             with self.assertRaises(HTTPError) as error:
                 self.request(self.prompt(driver.GOLD).replace(missing, ''))
             self.assertEqual(error.exception.code, 422)
