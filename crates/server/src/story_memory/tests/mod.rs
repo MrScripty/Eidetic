@@ -16,7 +16,7 @@ use super::read::Memory;
 use super::record::{self, FactOutcome};
 use crate::history_store::{HistoryStoreError, RecordChangeOutcome};
 
-pub(super) struct TempDir(pub std::path::PathBuf);
+pub(crate) struct TempDir(pub std::path::PathBuf);
 
 impl TempDir {
     pub fn new() -> Self {
@@ -33,18 +33,18 @@ impl Drop for TempDir {
 }
 
 /// A project file with numbered scenes, a small bible and a script.
-pub(super) struct Story {
+pub(crate) struct Story {
     pub conn: Connection,
     pub path: std::path::PathBuf,
     event: String,
     _dir: TempDir,
 }
 
-pub(super) fn node(index: u32) -> NodeId {
+pub(crate) fn node(index: u32) -> NodeId {
     NodeId(Uuid::from_u128(0x5ce_0000 + u128::from(index)))
 }
 
-pub(super) fn entry(id: &str) -> BibleGraphNodeId {
+pub(crate) fn entry(id: &str) -> BibleGraphNodeId {
     BibleGraphNodeId::new(id).unwrap()
 }
 
@@ -312,7 +312,7 @@ impl Story {
 }
 
 /// A fact starting in a scene; zero means from the start of the story.
-pub(super) fn draft(
+pub(crate) fn draft(
     subject: &str,
     kind: StoryFactKind,
     value: &str,
@@ -324,12 +324,12 @@ pub(super) fn draft(
     draft
 }
 
-pub(super) fn holds(subject: &str, object: &str, from_scene: u32) -> StoryFactDraft {
+pub(crate) fn holds(subject: &str, object: &str, from_scene: u32) -> StoryFactDraft {
     let mut draft = draft(subject, StoryFactKind::Holds, "", from_scene);
     draft.value = None;
     draft.object = Some(entry(object));
     draft
 }
 
-pub(super) use eidetic_core::contracts::StoryFactKind as Kind;
-pub(super) use eidetic_core::contracts::StoryFactSource::{Ai, Writer};
+pub(crate) use eidetic_core::contracts::StoryFactKind as Kind;
+pub(crate) use eidetic_core::contracts::StoryFactSource::{Ai, Writer};

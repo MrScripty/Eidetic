@@ -17,4 +17,4 @@ pub use record::FactOutcome;
 pub(crate) use schema::create_schema;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -9,6 +9,7 @@ This directory implements server-side adapters that translate core AI requests i
 | `mod.rs` | Shared backend trait and adapter selection. |
 | `llamacpp.rs` | Local Pumas llama.cpp OpenAI-compatible adapter. |
 | `openrouter.rs` | OpenRouter HTTP adapter. |
+| `chat.rs` | One whole reply with tool calls, and what a server says about supporting them. |
 | `sse.rs` | Shared stateful SSE framing, completion validation and transport error propagation. |
 | `sse_tests.rs` | Buffer boundaries, fragmented framing, malformed input and bounded provider diagnostics. |
 | `transport_tests.rs` | Actual loopback HTTP fixtures for both adapters, including split events and incomplete bodies. |
@@ -42,6 +43,10 @@ Keep provider adapters behind a shared module boundary so routes can depend on o
   Provider error details are formatted through a 1 KiB UTF-8-safe bound before
   they can become generation error events. Successful completion still requires
   the terminator and a complete HTTP body; size failures persist no preview.
+
+- Tool calls use whole replies, because half a call cannot be run. Requests
+  never combine tools with a response format, which llama.cpp refuses. A reply
+  is read up to 4 MiB.
 
 ## Revisit Triggers
 - Another provider introduces streaming or capability semantics that no longer fit the current adapter shape.

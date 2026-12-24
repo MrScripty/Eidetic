@@ -6,6 +6,7 @@ use eidetic_core::ai::backend::GenerateStream;
 use eidetic_core::error::Error;
 
 use super::BackendStatus;
+use super::chat::{self, ChatError, ChatReply, ChatRequest, ToolSupport};
 
 pub(crate) struct LlamaCppBackend {
     client: Client,
@@ -101,6 +102,45 @@ impl LlamaCppBackend {
             .and_then(|c| c.as_str())
             .unwrap_or("")
             .to_owned())
+    }
+
+    pub async fn chat(
+        &self,
+        request: &ChatRequest<'_>,
+        config: &AiConfig,
+    ) -> Result<ChatReply, ChatError> {
+        let model = self
+            .effective_model(config)
+            .await
+            .map_err(|error| ChatError::Unreachable(error.to_string()))?;
+        let body = chat::body(request, &model, config);
+        let post = self.client.post(self.chat_completions_url()).json(&body);
+        chat::send(self.authorized(post, config)).await
+    }
+
+    /// Ask the server, trusting only what it states. An old or strict server
+    /// that answers neither question is `Unknown`.
+    pub async fn tool_support(&self, config: &AiConfig) -> ToolSupport {
+        let Ok(model) = self.effective_model(config).await else {
+            return ToolSupport::Unknown;
+        };
+        let ask = async |url: String| {
+            let response = self.authorized(self.client.get(url), config).send().await;
+            let response = response.ok().filter(|reply| reply.status().is_success())?;
+            response.json::<serde_json::Value>().await.ok()
+        };
+        let stated = ask(self.models_url())
+            .await
+            .map_or(ToolSupport::Unknown, |body| {
+                chat::support_from_models(&body, &model)
+            });
+        if stated != ToolSupport::Unknown {
+            return stated;
+        }
+        let root = self.base_url.trim_end_matches("/v1");
+        ask(format!("{root}/props"))
+            .await
+            .map_or(ToolSupport::Unknown, |body| chat::support_from_props(&body))
     }
 
     pub async fn health_check(&self) -> Result<BackendStatus, Error> {
