@@ -68,6 +68,63 @@ pub(crate) fn sync_in_transaction(
     Ok(())
 }
 
+/// A deleted clip takes its screenplay with it. Otherwise the text would stay in
+/// the printed script with no scene to select, move or edit it by.
+pub(crate) fn remove_in_transaction(
+    tx: &Transaction<'_>,
+    nodes: &[NodeId],
+    event: ChangeEventId,
+    mut revision_index: usize,
+) -> Result<(), HistoryStoreError> {
+    let event_text = event.0.to_string();
+    for node_id in nodes {
+        let segments = tx
+            .prepare(
+                "SELECT id FROM script_segments
+                 WHERE source_node_id = ?1 AND deleted_event_id IS NULL ORDER BY id",
+            )?
+            .query_map([node_id.0.to_string()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for id in segments {
+            let locked: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM script_locks l
+                 JOIN script_spans s ON s.id = l.span_id
+                 JOIN script_blocks b ON b.id = s.block_id
+                 WHERE b.segment_id = ?1 AND l.deleted_event_id IS NULL
+                     AND s.deleted_event_id IS NULL AND b.deleted_event_id IS NULL)",
+                [&id],
+                |row| row.get(0),
+            )?;
+            if locked {
+                return Err(HistoryStoreError::InvalidValue(
+                    "this clip has locked screenplay text; unlock it before deleting".into(),
+                ));
+            }
+            let revision = ObjectRevision::new(
+                ObjectKind::ScriptSegment,
+                &id,
+                event,
+                RevisionOperation::Delete,
+            );
+            history_store::insert_revision_in_transaction(tx, &revision, revision_index)?;
+            revision_index += 1;
+            let segment = eidetic_core::contracts::ScriptSegmentId::new(id.clone())
+                .map_err(|error| HistoryStoreError::InvalidValue(error.to_string()))?;
+            crate::script_segment_replace::delete_omitted_segment_blocks_in_transaction(
+                tx,
+                &segment,
+                &[],
+                event,
+            )?;
+            tx.execute(
+                "UPDATE script_segments SET deleted_event_id = ?1 WHERE id = ?2",
+                params![event_text, id],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "timeline_script_placement_tests.rs"]
 pub(crate) mod tests;

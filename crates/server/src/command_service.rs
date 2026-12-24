@@ -55,8 +55,8 @@ pub struct ObjectFieldCommandResponse {
 
 #[derive(Debug, Serialize)]
 pub struct ScriptDocumentCommandResponse {
-    outcome: RecordChangeOutcome,
-    projection: ProjectionEnvelope<ScriptDocumentProjection>,
+    pub(crate) outcome: RecordChangeOutcome,
+    pub(crate) projection: ProjectionEnvelope<ScriptDocumentProjection>,
 }
 
 #[derive(Debug, Serialize)]

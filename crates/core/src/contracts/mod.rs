@@ -13,6 +13,7 @@ mod propagation_proposal;
 mod script_document;
 mod script_fact_reconciliation;
 mod script_impact_review;
+mod script_scene;
 mod selected_node_editor;
 mod semantic_dependency;
 mod semantic_proposal;
@@ -110,6 +111,7 @@ pub use script_impact_review::{
     RequestScriptImpactProposalCommand, ScriptImpactProposalBinding, ScriptRecallFactSelection,
     ScriptRecallSelection, TimelineNotesInput, TimelineTitleInput,
 };
+pub use script_scene::{ReviseSceneCommand, SceneBlockDraft, SceneBlockRef, StartSceneCommand};
 pub use selected_node_editor::{
     SelectedNodeEditorAdjacentParents, SelectedNodeEditorNode, SelectedNodeEditorProjection,
     SelectedNodeEditorSummary,

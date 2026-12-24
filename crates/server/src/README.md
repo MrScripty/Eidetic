@@ -65,6 +65,9 @@ domain model in `eidetic-core`.
 | `export_service.rs` | Writes the saved screenplay to the writer's downloads folder as PDF, Final Draft or Fountain without replacing an existing file. |
 | `export.rs`, `export_tests.rs` | Saved blocks as screenplay elements, and the PDF drawn from the core page layout with the bundled Courier Prime. |
 | `script_import.rs`, `script_import_tests.rs` | Bounded Final Draft and Fountain import into a new project, one clip per scene. |
+| `script_scene_service.rs` | Host-neutral project-session admission for whole-scene saves. |
+| `script_scene_revise.rs`, `script_scene_revise_tests.rs` | One transaction and one history entry for every change to a scene, or for a scene that becomes two. |
+| `script_scene_plan.rs`, `script_scene_plan_tests.rs` | Compares a saved scene with its draft: which blocks change, and which words stay the AI's. |
 | `reference_service.rs` | Canonical reference list/upload/delete and source-bound asynchronous embedding publication. |
 | `embeddings.rs` | Transitional HTTP embedding adapter validating returned model, input index and finite nonzero vectors. |
 | `vector_store.rs` | Disposable exact-source index with publication tickets, representation-space filtering and stable ranking. |
@@ -349,8 +352,15 @@ Saved-project listings read modification metadata from project.db, so editing an
   AgentRunHistoryProjection has one definition beside its existing store and is
   re-exported by the service without changing the public API or wire shape.
 
+- A scene save names every saved block it was based on. A different block, revision or
+  order refuses the whole save, so a stale page never overwrites newer text.
+- A scene save cannot change, drop or move locked text. The same command ID replays its
+  first result.
+- Saving a line unchanged keeps its AI provenance. A line the writer changed becomes the
+  writer's, and lines around it keep their own record.
 - Creating or importing a project never replaces an existing one. A taken name gets a
   numbered folder.
+- Deleting a clip deletes its screenplay in the same transaction.
 
 ## Revisit Triggers
 - Another persistence backend is introduced.
