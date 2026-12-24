@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS story_scene_receipts (
     fact     INTEGER NOT NULL REFERENCES story_facts(number),
     event_id TEXT NOT NULL REFERENCES change_events(id),
     PRIMARY KEY (scene, fact)
-) WITHOUT ROWID;
+);
 CREATE INDEX IF NOT EXISTS idx_story_scene_receipts_fact ON story_scene_receipts(fact, scene);
 "#;
 

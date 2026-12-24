@@ -151,7 +151,7 @@ impl<'c> Memory<'c> {
         match self.cast.find(name, forgiving) {
             Lookup::Found(entry) => Ok(entry),
             Lookup::Several(entries) => wrong(format!(
-                "\"{shown}\" could be {}. Send the full name.",
+                "\"{shown}\" could be {}. Send one of these.",
                 name_list(&entries)
             )),
             Lookup::Missing(close) if close.is_empty() => wrong(format!(
@@ -370,7 +370,8 @@ impl<'c> Memory<'c> {
     }
 
     /// Prefer what this scene could contradict without knowing it: things no
-    /// earlier scene has settled, then lasting ones, then the nearest.
+    /// earlier scene has settled, then lasting ones, then the nearest. What only
+    /// happens later comes last.
     pub fn later_lines(
         &self,
         mut later: Vec<Fact>,
@@ -381,6 +382,7 @@ impl<'c> Memory<'c> {
         later.retain(|fact| fact.from_scene != Some(scene));
         later.sort_by_cached_key(|fact| {
             (
+                fact.kind == StoryFactKind::Event,
                 settled.contains(&fact.address),
                 matches!(fact.kind, StoryFactKind::Location | StoryFactKind::Holds),
                 fact.from_scene.and_then(|scene| self.order.rank(scene)),
@@ -883,7 +885,7 @@ pub(crate) fn name_list(entries: &[&Entry]) -> String {
     entries
         .iter()
         .take(5)
-        .map(|entry| format!("{} ({})", entry.name, entry.schema))
+        .map(|entry| format!("{} ({})", entry.shown, entry.schema))
         .collect::<Vec<_>>()
         .join(", ")
 }

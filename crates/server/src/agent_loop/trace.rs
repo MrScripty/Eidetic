@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS agent_loop_turns (
     completion_tokens INTEGER,
     elapsed_ms        INTEGER NOT NULL,
     PRIMARY KEY (run_id, turn)
-) WITHOUT ROWID;
+);
 ";
 
 /// One request and its reply. `messages` are those added since the last turn,

@@ -16,6 +16,8 @@ pub(crate) struct Entry {
     pub id: String,
     pub name: String,
     pub schema: String,
+    /// The name, with `#2` and so on when several entries share it.
+    pub shown: String,
     aliases: Vec<String>,
 }
 
@@ -48,11 +50,12 @@ impl Cast {
              WHERE n.deleted_event_id IS NULL AND n.system_owned = 0
              ORDER BY n.sort_order, n.name, n.id"
         ))?;
-        let entries = statement
+        let mut entries = statement
             .query_map([], |row| {
                 Ok(Entry {
                     id: row.get(0)?,
                     name: row.get(1)?,
+                    shown: row.get(1)?,
                     schema: row.get(2)?,
                     aliases: row
                         .get::<_, Option<String>>(3)?
@@ -65,6 +68,15 @@ impl Cast {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        let mut same_name: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, entry) in entries.iter().enumerate() {
+            add(&mut same_name, plain(&entry.name), index);
+        }
+        for shared in same_name.values().filter(|shared| shared.len() > 1) {
+            for (place, index) in shared.iter().enumerate() {
+                entries[*index].shown = format!("{} #{}", entries[*index].name, place + 1);
+            }
+        }
         let mut exact: HashMap<String, Vec<usize>> = HashMap::new();
         let mut words: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, entry) in entries.iter().enumerate() {
@@ -74,6 +86,13 @@ impl Cast {
                     add(&mut words, word.to_owned(), index);
                 }
                 add(&mut exact, plain, index);
+            }
+            // Errors list entries as "Mara #2 (character)", so take that back.
+            for name in [
+                entry.shown.clone(),
+                format!("{} {}", entry.shown, entry.schema),
+            ] {
+                add(&mut exact, plain(&name), index);
             }
         }
         Ok(Self {

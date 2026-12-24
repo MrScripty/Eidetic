@@ -429,10 +429,7 @@ fn describe(outcome: &FactOutcome) -> String {
                 text.push_str(&format!(". Takes over from {}", fact_line(old)));
             }
             if let Some(later) = later {
-                text.push_str(&format!(
-                    ". A later scene already settles this: {}. Don't contradict it",
-                    fact_line(later)
-                ));
+                text.push_str(&format!(". It changes later: {}", fact_line(later)));
             }
             if !beside.is_empty() {
                 text.push_str(&format!(
@@ -531,7 +528,7 @@ fn draft(memory: &Memory<'_>, scene: u32, fact: &Value) -> Result<StoryFactDraft
                 }
                 Lookup::Several(entries) => {
                     return wrong(format!(
-                        "\"{value}\" could be {}. Send the full name.",
+                        "\"{value}\" could be {}. Send one of these.",
                         super::read::name_list(&entries)
                     ));
                 }

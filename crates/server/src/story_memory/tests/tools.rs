@@ -116,7 +116,7 @@ fn every_error_says_what_to_send_instead() {
         (
             "look_up",
             json!({"about": ["Mara"], "scene": "S3"}),
-            vec!["Mara Voss (character)", "Mara Quill", "full name"],
+            vec!["Mara Voss (character)", "Mara Quill", "Send one of these"],
         ),
         (
             "look_up",
@@ -192,6 +192,21 @@ fn every_error_says_what_to_send_instead() {
             assert!(text.contains(hint), "{name} {args}: {text}");
         }
     }
+}
+
+#[test]
+fn entries_that_share_a_name_can_still_be_told_apart() {
+    let mut story = small_story();
+    story.add_entry("other", "character", "Mara Voss");
+    story.set(Writer, draft("other", Kind::Life, "dead", 0));
+    let mut tools = open(&story);
+    let text = error(tools.call("look_up", &json!({"about": ["Mara"], "scene": "S3"})));
+    assert!(text.contains("Mara Voss #1 (character), Mara Voss #2 (character)"));
+    let ask = |name: &str| json!({"about": [name], "scene": "S3"});
+    let both = ["Mara Voss #1 (character)", "Mara Voss #2"]
+        .map(|name| ok(tools.call("look_up", &ask(name))));
+    assert!(both[0].contains("brass key") && !both[0].contains("dead"));
+    assert!(both[1].contains("Mara Voss is dead"));
 }
 
 #[test]
