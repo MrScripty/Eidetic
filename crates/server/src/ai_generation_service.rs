@@ -6,9 +6,12 @@ use eidetic_core::timeline::node::{ContentStatus, NodeId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::ai_generation_runtime::{mark_node_generating, run_generation, set_project_node_status};
+use crate::ai_generation_runtime::{
+    announce_problem, mark_node_generating, run_generation, set_project_node_status,
+};
 use crate::ai_service::{active_sqlite_project, attach_ai_generation_context_at_story_time};
 use crate::backend_error::BackendError;
+use crate::generation_problem::{GenerationProblem, GenerationProblemKind};
 use crate::state::{AppState, ServerEvent};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -24,28 +27,28 @@ pub struct AiGenerateResponse {
     pub node_id: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct AiGenerateBatchRequest {
-    pub parent_node_id: Uuid,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AiGenerateBatchResponse {
-    pub status: String,
-    pub parent_node_id: String,
-    pub child_count: usize,
-}
-
 /// Task names, so that closing a project can stop its generations.
 const ONE: &str = "ai-generation";
-const BATCH: &str = "ai-generation-batch";
+pub(crate) const SEVERAL: &str = "ai-generation-fill";
 
-/// Stop every generation of the open project and put its nodes back to what
-/// their saved text supports. The caller holds the session gate, so nothing is
-/// half saved: a run is stopped either before its scene is saved or after.
+/// Stop every generation of the open project because it is being replaced.
 /// Returns the nodes it put back.
 pub(crate) async fn stop_generations(state: &AppState) -> Vec<(NodeId, ContentStatus)> {
-    state.task_supervisor.stop_named(&[ONE, BATCH]).await;
+    let restored = stop_writing(
+        state,
+        "Generation stopped because the project was closed or saved under a new name.",
+    )
+    .await;
+    // The next project has no runs yet.
+    state.fill.lock().take();
+    restored
+}
+
+/// Stop every generation and put its nodes back to what their saved text
+/// supports. The caller holds the session gate, so nothing is half saved: a run
+/// is stopped either before its scene is saved or after.
+pub(crate) async fn stop_writing(state: &AppState, why: &str) -> Vec<(NodeId, ContentStatus)> {
+    state.task_supervisor.stop_named(&[ONE, SEVERAL]).await;
     let stopped = std::mem::take(&mut *state.generating.lock());
     let restored = match state.project_database.active_path() {
         Some(path) if !stopped.is_empty() => restore_interrupted(path).await,
@@ -54,14 +57,12 @@ pub(crate) async fn stop_generations(state: &AppState) -> Vec<(NodeId, ContentSt
     for (node_id, status) in &restored {
         set_project_node_status(state, *node_id, *status);
     }
+    let problem = GenerationProblem::new(GenerationProblemKind::Stopped, why);
     for node_id in stopped {
-        let _ = state.events_tx.send(ServerEvent::GenerationError {
-            node_id,
-            error: "Generation stopped because the project was closed or saved under a new name."
-                .into(),
-        });
+        announce_problem(state, node_id, &problem);
         let _ = state.events_tx.send(ServerEvent::NodeUpdated { node_id });
     }
+    crate::fill_gaps::run_was_stopped(state);
     restored
 }
 
@@ -89,13 +90,17 @@ pub async fn start_generation(
     // may conservatively disable retrieval, never rebind an old request.
     let retrieval_scope = state.vector_store.lock().scope();
     let session_id = *state.project_session_id.lock();
+    if crate::fill_gaps::is_running(state) {
+        return Err(busy().into());
+    }
     let (request, project_path) =
         prepare(state, NodeId(body.node_id), body.story_time_ms, session_id).await?;
 
     let state_clone = state.clone();
     let node_uuid = body.node_id;
     state.task_supervisor.spawn(ONE, async move {
-        run_generation(
+        // How it ended has been announced.
+        let _ = run_generation(
             state_clone,
             project_path,
             node_uuid,
@@ -112,105 +117,38 @@ pub async fn start_generation(
     })
 }
 
-pub async fn start_generation_batch(
+fn busy() -> GenerationProblem {
+    GenerationProblem::new(
+        GenerationProblemKind::Busy,
+        "generation already in progress",
+    )
+}
+
+/// Admit and write one node, and wait for its end. The kind of a failure says
+/// whether going on to the next one makes sense.
+pub(crate) async fn write_node(
     state: &AppState,
-    body: AiGenerateBatchRequest,
-) -> Result<AiGenerateBatchResponse, BackendError> {
-    let retrieval_scope = state.vector_store.lock().scope();
-    let session_id = *state.project_session_id.lock();
-    let parent_id = NodeId(body.parent_node_id);
-    let child_ids: Vec<Uuid> = {
-        let (project, project_path) = active_sqlite_project(state).await?;
-        let children: Vec<Uuid> = project
-            .timeline
-            .children_of(parent_id)
-            .iter()
-            .map(|node| node.id.0)
-            .collect();
-        in_story_order(project_path, children).await?
-    };
-
-    if child_ids.is_empty() {
-        return Err(BackendError::bad_request("no children found for this node"));
-    }
-
-    let child_count = child_ids.len();
-    let state_clone = state.clone();
-    state.task_supervisor.spawn(BATCH, async move {
-        for child_uuid in &child_ids {
-            generate_child_in_batch(
-                state_clone.clone(),
-                *child_uuid,
-                retrieval_scope,
-                session_id,
-            )
-            .await;
-        }
-    });
-
-    Ok(AiGenerateBatchResponse {
-        status: "started".to_string(),
-        parent_node_id: body.parent_node_id.to_string(),
-        child_count,
-    })
-}
-
-/// Scenes in the order they happen, so each is written from what the ones before
-/// it settled. Anything else keeps its place on the timeline.
-async fn in_story_order(path: PathBuf, mut nodes: Vec<Uuid>) -> Result<Vec<Uuid>, BackendError> {
-    tokio::task::spawn_blocking(move || {
-        let conn = crate::sqlite::open_write_connection(&path)?;
-        crate::story_memory::create_schema(&conn)?;
-        let order = crate::story_memory::StoryOrder::load(&conn)?;
-        nodes.sort_by_key(|node| {
-            order
-                .by_node(&node.to_string())
-                .and_then(|scene| order.rank(scene.number))
-        });
-        Ok(nodes)
-    })
-    .await
-    .map_err(|error| BackendError::internal(error.to_string()))?
-    .map_err(|error: crate::history_store::HistoryStoreError| {
-        BackendError::internal(error.to_string())
-    })
-}
-
-async fn generate_child_in_batch(
-    state: AppState,
-    child_uuid: Uuid,
+    node_id: NodeId,
     retrieval_scope: Uuid,
     session_id: Uuid,
-) {
-    let child_id = NodeId(child_uuid);
-    // The writer may lock or delete a node while the ones before it are written.
-    if let Ok((project, _)) = active_sqlite_project(&state).await
-        && project
-            .timeline
-            .node(child_id)
-            .map_or(true, |node| node.locked)
-    {
-        return;
-    }
-    let (request, project_path) = match prepare(&state, child_id, None, session_id).await {
+) -> Result<(), GenerationProblem> {
+    let (request, project_path) = match prepare(state, node_id, None, session_id).await {
         Ok(prepared) => prepared,
         Err(error) => {
-            let _ = state.events_tx.send(ServerEvent::GenerationError {
-                node_id: child_uuid,
-                error: error.message().to_string(),
-            });
-            return;
+            let problem = GenerationProblem::from(error);
+            announce_problem(state, node_id.0, &problem);
+            return Err(problem);
         }
     };
     run_generation(
-        state,
+        state.clone(),
         project_path,
-        child_uuid,
+        node_id.0,
         request,
         retrieval_scope,
         session_id,
     )
-    .await;
+    .await
 }
 
 /// Everything up to the first model call: check the node, ask about what
@@ -227,15 +165,19 @@ async fn prepare(
         .node(node_id)
         .map_err(|_| BackendError::not_found(format!("node not found: {}", node_id.0)))?;
     if node.locked {
-        return Err(BackendError::bad_request("node is locked"));
+        return Err(GenerationProblem::new(GenerationProblemKind::Locked, "node is locked").into());
     }
     let no_notes = node.content.notes.trim().is_empty();
     let prose = crate::scene_prompt::writes_prose(node.level);
     if no_notes && !prose {
-        return Err(BackendError::bad_request("node has no notes"));
+        return Err(GenerationProblem::new(
+            GenerationProblemKind::NothingToGoOn,
+            "node has no notes",
+        )
+        .into());
     }
     if state.generating.lock().contains(&node_id.0) {
-        return Err(BackendError::conflict("generation already in progress"));
+        return Err(busy().into());
     }
     let level = node.level.label().to_lowercase();
     let mut request = build_generate_request(&project, node_id)
@@ -246,9 +188,13 @@ async fn prepare(
     attach_ai_generation_context_at_story_time(&mut request, path.clone(), node_id, story_time_ms)
         .await?;
     if no_notes && request.user_written_anchors.is_empty() {
-        return Err(BackendError::bad_request(format!(
-            "There is nothing to go on yet. Write a line in this {level} or a note about it, then generate."
-        )));
+        return Err(GenerationProblem::new(
+            GenerationProblemKind::NothingToGoOn,
+            format!(
+                "There is nothing to go on yet. Write a line in this {level} or a note about it, then generate."
+            ),
+        )
+        .into());
     }
     admit_generation(state, &path, &request, session_id, node_id.0).await?;
     mark_node_generating(state, path.clone(), node_id, node_id.0).await;
@@ -309,12 +255,12 @@ async fn admit_generation(
         let conn = crate::sqlite::open_write_connection(&path)
             .map_err(|error| BackendError::internal(error.to_string()))?;
         crate::script_generation_target::validate_admission(&conn, &binding)
-            .map_err(|error| BackendError::conflict(error.to_string()))
+            .map_err(|error| BackendError::from(GenerationProblem::from(error)))
     })
     .await
     .map_err(|error| BackendError::internal(error.to_string()))??;
     if !state.generating.lock().insert(node_uuid) {
-        return Err(BackendError::conflict("generation already in progress"));
+        return Err(busy().into());
     }
     Ok(())
 }

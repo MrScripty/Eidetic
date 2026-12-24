@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::model::{Model, done, gaps, settles};
 use super::world::World;
+use crate::fill_gaps::FillRequest;
 use crate::state::ServerEvent;
 
 pub(super) async fn harbour(notes: &[&str]) -> World {
@@ -295,7 +296,7 @@ async fn a_late_answer_is_refused_when_a_fact_it_relied_on_changed() {
 }
 
 #[tokio::test]
-async fn a_batch_follows_story_order_so_each_scene_sees_the_one_before() {
+async fn a_run_follows_story_order_so_each_scene_sees_the_one_before() {
     let mut world = harbour(&[
         "Mara is back at the Old Pier.",
         "Mara remembers leaving.",
@@ -324,8 +325,12 @@ async fn a_batch_follows_story_order_so_each_scene_sees_the_one_before() {
         &["Three.", "One.", "Two."],
     );
     let parent = world.sequences[0];
-    world.start_batch(parent).await;
-    world.finished(3).await.unwrap();
+    let request = FillRequest {
+        within: Some(parent.0),
+        ..FillRequest::default()
+    };
+    world.fill(request).await.unwrap();
+    world.filled().await;
     let prompts = model.prose();
     assert!(prompts[0].contains("Mara loses her ring."));
     assert!(prompts[1].contains("Mara is back") && prompts[1].contains("condition: ring lost"));

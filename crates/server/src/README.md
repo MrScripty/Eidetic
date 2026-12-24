@@ -13,7 +13,7 @@ domain model in `eidetic-core`.
 | `sqlite.rs` | Shared SQLite connection setup for write-capable project database access. |
 | `persistence.rs` | SQLite project persistence and project listing. |
 | `project_service.rs` | Host-neutral project lifecycle, with outgoing document persistence and committed source snapshots for Save As. |
-| `ai_service.rs` | Host-neutral AI status, config, context-preview, and child-plan generation behavior consumed by Tauri commands. |
+| `ai_service.rs` | Host-neutral AI status, config, context-preview, and child-plan generation behavior consumed by Tauri commands. Reads a local model's real context size from its server before each scene. |
 | `context_stack_projection.rs` | Timeline read of exact saved screenplay, recorded summaries and revision clock in one snapshot. |
 | `context_stack_projection_tests.rs` | Bounded evidence, read-only preservation, context/text ABA versioning, known empty, WAL snapshot and explicit targeted acceptance. |
 | `ai_script_context.rs` | Canonical screenplay evidence for shared preview/generation context, carrying exact block and segment write identities. |
@@ -58,7 +58,9 @@ domain model in `eidetic-core`.
 | `story_memory/` | Story facts by scene, scene briefs, and the tools agents use to read and record them. |
 | `ai_temporal_context.rs` | Deterministic per-field fictional-time resolution before prompt construction; excludes future assertions and rejects same-time conflicts. |
 | `ai_temporal_context_tests.rs` | Sparse inheritance, ordering, conflict, duplicate and cleared-value temporal regressions. |
-| `ai_generation_service.rs` | Starting one or a batch of generations: what a node needs, the questions code can ask, one captured context, batches in story order, and stopping when the project closes. |
+| `ai_generation_service.rs` | Starting a generation: what a node needs, the questions code can ask, one captured context, and stopping when the project closes. |
+| `fill_gaps.rs` | Writing every missing scene in the project or one part of it, in story order: what will be written, what is skipped and why, progress and stopping. |
+| `generation_problem.rs` | Why the AI did not write a scene, as a kind the interface can act on and a sentence for the writer. |
 | `ai_generation_runtime.rs` | One generation from plan to saved text: planning, prompt, streaming, one retry, and one change that saves the scene with its facts and receipt. |
 | `scene_prompt.rs` | The prompt for a scene's or beat's prose, and the one size budget that everything in it shares. |
 | `scene_generation_tests/` | Whole stories generated against a synthetic model server. |

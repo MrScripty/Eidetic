@@ -14,10 +14,11 @@ use uuid::Uuid;
 use crate::agent_loop::{End, service as planning};
 use crate::ai_backends::Backend;
 use crate::embeddings::{Embedding, EmbeddingClient};
+use crate::generation_problem::{GenerationProblem, GenerationProblemKind};
 use crate::history_store::HistoryStoreError;
 use crate::prompt_format::{ChatPrompt, build_chat_prompt};
 use crate::scene_prompt;
-use crate::script_document_command;
+use crate::script_document_command::{self, ScriptDocumentCommandError};
 use crate::script_gap_output::{self, GapPreview, GapRejection};
 use crate::script_scene_layout::{self, SceneLayout};
 use crate::state::{AppState, ServerEvent};
@@ -86,6 +87,7 @@ pub(crate) async fn mark_node_generating(
         .send(ServerEvent::NodeUpdated { node_id: node_uuid });
 }
 
+/// Write one node and announce how it ended, which is also returned.
 pub(crate) async fn run_generation(
     state: AppState,
     project_path: PathBuf,
@@ -93,9 +95,10 @@ pub(crate) async fn run_generation(
     mut request: GenerateRequest,
     retrieval_scope: Uuid,
     session_id: Uuid,
-) {
+) -> Result<(), GenerationProblem> {
     let node_id = NodeId(node_uuid);
-    let config = state.ai_config.lock().clone();
+    crate::ai_service::read_served_context(&state).await;
+    let config = state.writing_config();
     let backend = Backend::from_config(&config);
 
     attach_rag_context(
@@ -113,9 +116,15 @@ pub(crate) async fn run_generation(
     };
     let (first_prompt, story) = match prepared {
         Ok(prepared) => prepared,
-        Err(error) => {
-            handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
-            return;
+        Err(problem) => {
+            return Err(handle_generation_failure(
+                &state,
+                project_path,
+                node_id,
+                node_uuid,
+                problem,
+            )
+            .await);
         }
     };
     let mut inputs = GenerationInputs {
@@ -144,18 +153,18 @@ pub(crate) async fn run_generation(
         let stream = match backend.generate(prompt, &config).await {
             Ok(stream) => stream,
             Err(error) => {
-                handle_generation_failure(
+                let problem = GenerationProblem::from_model(error.to_string());
+                return Err(handle_generation_failure(
                     &state,
                     project_path,
                     node_id,
                     node_uuid,
-                    error.to_string(),
+                    problem,
                 )
-                .await;
-                return;
+                .await);
             }
         };
-        let Err(rejected) = finish_generation_stream(
+        let rejected = match finish_generation_stream(
             state.clone(),
             project_path.clone(),
             node_uuid,
@@ -163,8 +172,9 @@ pub(crate) async fn run_generation(
             inputs,
         )
         .await
-        else {
-            return;
+        {
+            Ok(ended) => return ended,
+            Err(rejected) => rejected,
         };
         tracing::warn!(
             "AI answer {} for node {node_uuid} was refused: {}",
@@ -173,10 +183,13 @@ pub(crate) async fn run_generation(
         );
         // Do not spend a second request on a scene that can no longer accept it.
         let refusal = if attempt == GAP_FORMAT_RETRIES {
-            Some(format!(
-                "The AI's draft could not be fitted around your writing: {}. \
-                 Nothing was saved and your screenplay is unchanged. You can generate again.",
-                rejected.reason
+            Some(GenerationProblem::new(
+                GenerationProblemKind::DraftRejected,
+                format!(
+                    "The AI's draft could not be fitted around your writing: {}. \
+                     Nothing was saved and your screenplay is unchanged. You can generate again.",
+                    rejected.reason
+                ),
             ))
         } else {
             let story = rejected.inputs.story.as_ref();
@@ -192,8 +205,14 @@ pub(crate) async fn run_generation(
             .err()
         };
         if let Some(refusal) = refusal {
-            handle_generation_failure(&state, project_path, node_id, node_uuid, refusal).await;
-            return;
+            return Err(handle_generation_failure(
+                &state,
+                project_path,
+                node_id,
+                node_uuid,
+                refusal,
+            )
+            .await);
         }
         retry = Some(script_gap_output::retry_prompt(
             &first_prompt,
@@ -201,6 +220,7 @@ pub(crate) async fn run_generation(
         ));
         inputs = rejected.inputs;
     }
+    unreachable!("the last attempt returns")
 }
 
 /// Plan the scene, check that nothing it rests on has moved on meanwhile, and
@@ -211,7 +231,7 @@ async fn prepare_prose(
     project_path: &std::path::Path,
     request: &mut GenerateRequest,
     session_id: Uuid,
-) -> Result<(ChatPrompt, Option<SceneMemoryInput>), String> {
+) -> Result<(ChatPrompt, Option<SceneMemoryInput>), GenerationProblem> {
     let mut plan = None;
     let mut looked_up = Vec::new();
     if config.plan_scenes && request.story_brief.is_some() {
@@ -246,7 +266,8 @@ async fn prepare_prose(
             }
         }
     }
-    let prompt = scene_prompt::fit(request, scene_prompt::budget(config))?;
+    let prompt = scene_prompt::fit(request, scene_prompt::budget(config))
+        .map_err(|message| GenerationProblem::new(GenerationProblemKind::TooLarge, message))?;
     let Some(brief) = &request.story_brief else {
         return Ok((prompt, None));
     };
@@ -319,9 +340,9 @@ async fn check_target(
     binding: Option<ScriptGenerationTarget>,
     reliance: Option<(NodeId, StoryReliance)>,
     entries: Vec<String>,
-) -> Result<Vec<BibleNodeNameInput>, String> {
+) -> Result<Vec<BibleNodeNameInput>, GenerationProblem> {
     if session_id != *state.project_session_id.lock() {
-        return Err("generation project session changed; saved screenplay was preserved".into());
+        return Err(session_changed());
     }
     let path = project_path.to_path_buf();
     tokio::task::spawn_blocking(move || {
@@ -336,8 +357,15 @@ async fn check_target(
         crate::ai_context_projection::capture_names(&tx, &entries)
     })
     .await
-    .map_err(|error| format!("generation target check failed: {error}"))?
-    .map_err(|error: HistoryStoreError| error.to_string())
+    .map_err(|error| GenerationProblem::failed(format!("generation target check failed: {error}")))?
+    .map_err(|error: HistoryStoreError| error.into())
+}
+
+fn session_changed() -> GenerationProblem {
+    GenerationProblem::new(
+        GenerationProblemKind::Stopped,
+        "generation project session changed; saved screenplay was preserved",
+    )
 }
 
 async fn finish_generation_stream(
@@ -346,7 +374,7 @@ async fn finish_generation_stream(
     node_uuid: Uuid,
     stream: eidetic_core::ai::backend::GenerateStream,
     inputs: GenerationInputs,
-) -> Result<(), RejectedDraft> {
+) -> Result<Result<(), GenerationProblem>, RejectedDraft> {
     let node_id = NodeId(node_uuid);
     let mut preview = GapPreview::new(inputs.anchors());
     let full_text = match stream_generated_text(stream, |token, tokens_generated| {
@@ -360,14 +388,28 @@ async fn finish_generation_stream(
     {
         Ok(text) => text,
         Err(error) => {
-            handle_generation_failure(&state, project_path, node_id, node_uuid, error.to_string())
-                .await;
-            return Ok(());
+            let problem = GenerationProblem::from_model(error.to_string());
+            return Ok(Err(handle_generation_failure(
+                &state,
+                project_path,
+                node_id,
+                node_uuid,
+                problem,
+            )
+            .await));
         }
     };
     if full_text.is_empty() {
-        handle_empty_generation(&state, project_path, node_id, node_uuid).await;
-        return Ok(());
+        let problem =
+            GenerationProblem::new(GenerationProblemKind::NoAnswer, "AI produced no output");
+        return Ok(Err(handle_generation_failure(
+            &state,
+            project_path,
+            node_id,
+            node_uuid,
+            problem,
+        )
+        .await));
     }
     let gap_texts = if inputs.anchors().is_empty() {
         vec![full_text]
@@ -378,8 +420,7 @@ async fn finish_generation_stream(
         }
     };
 
-    persist_successful_generation(state, project_path, node_uuid, gap_texts, inputs).await;
-    Ok(())
+    Ok(persist_successful_generation(state, project_path, node_uuid, gap_texts, inputs).await)
 }
 
 async fn attach_rag_context(
@@ -472,34 +513,30 @@ async fn stream_generated_text(
     Ok(full_text)
 }
 
+/// Put the node back, announce the problem and hand it on.
 async fn handle_generation_failure(
     state: &AppState,
     project_path: PathBuf,
     node_id: NodeId,
     node_uuid: Uuid,
-    error: String,
-) {
-    tracing::error!("AI generation failed for node {node_uuid}: {error}");
+    problem: GenerationProblem,
+) -> GenerationProblem {
+    tracing::error!(
+        "AI generation failed for node {node_uuid}: {}",
+        problem.message
+    );
     restore_generation_status(state, project_path, node_id, node_uuid).await;
-    let _ = state.events_tx.send(ServerEvent::GenerationError {
-        node_id: node_uuid,
-        error,
-    });
+    announce_problem(state, node_uuid, &problem);
     state.generating.lock().remove(&node_uuid);
+    problem
 }
 
-async fn handle_empty_generation(
-    state: &AppState,
-    project_path: PathBuf,
-    node_id: NodeId,
-    node_uuid: Uuid,
-) {
-    restore_generation_status(state, project_path, node_id, node_uuid).await;
+pub(crate) fn announce_problem(state: &AppState, node_id: Uuid, problem: &GenerationProblem) {
     let _ = state.events_tx.send(ServerEvent::GenerationError {
-        node_id: node_uuid,
-        error: "AI produced no output".into(),
+        node_id,
+        error: problem.message.clone(),
+        reason: problem.kind,
     });
-    state.generating.lock().remove(&node_uuid);
 }
 
 async fn restore_generation_status(
@@ -535,7 +572,7 @@ async fn persist_successful_generation(
     node_uuid: Uuid,
     gap_texts: Vec<String>,
     inputs: GenerationInputs,
-) {
+) -> Result<(), GenerationProblem> {
     let node_id = NodeId(node_uuid);
     // External I/O holds no session lock. Completion keeps the existing gate
     // through canonical persistence/publication and refuses a replaced session.
@@ -545,22 +582,21 @@ async fn persist_successful_generation(
             .session_id
             .is_some_and(|id| id != *state.project_session_id.lock())
     {
-        let _ = state.events_tx.send(ServerEvent::GenerationError {
-            node_id: node_uuid,
-            error: "generation project session changed; saved screenplay was preserved".into(),
-        });
+        let problem = session_changed();
+        announce_problem(&state, node_uuid, &problem);
         state.generating.lock().remove(&node_uuid);
-        return;
+        return Err(problem);
     }
     let settles_facts = inputs
         .story
         .as_ref()
         .is_some_and(|story| story.plan.is_some());
-    if let Err(error) =
+    if let Err(problem) =
         persist_generated_scene(project_path.clone(), node_uuid, gap_texts, inputs).await
     {
-        handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
-        return;
+        return Err(
+            handle_generation_failure(&state, project_path, node_id, node_uuid, problem).await,
+        );
     }
     set_project_node_status(&state, node_id, ContentStatus::HasContent);
     let _ = state
@@ -576,6 +612,7 @@ async fn persist_successful_generation(
     state.trigger_save();
     drop(session);
     state.generating.lock().remove(&node_uuid);
+    Ok(())
 }
 
 pub(crate) fn set_project_node_status(state: &AppState, node_id: NodeId, status: ContentStatus) {
@@ -600,39 +637,41 @@ async fn persist_generated_scene(
     node_uuid: Uuid,
     gap_texts: Vec<String>,
     inputs: GenerationInputs,
-) -> Result<(), String> {
+) -> Result<(), GenerationProblem> {
     tokio::task::spawn_blocking(move || {
         let mut conn = crate::sqlite::open_write_connection(&project_path)
-            .map_err(|error| error.to_string())?;
-        let node = crate::timeline_node_store::load_node_ancestor_stack(&conn, NodeId(node_uuid))
-            .map_err(|error| error.to_string())?
+            .map_err(|error| GenerationProblem::failed(error.to_string()))?;
+        let node = crate::timeline_node_store::load_node_ancestor_stack(&conn, NodeId(node_uuid))?
             .into_iter()
             .find(|node| node.id.0 == node_uuid)
-            .ok_or_else(|| "generation target no longer exists".to_string())?;
+            .ok_or_else(|| {
+                GenerationProblem::new(
+                    GenerationProblemKind::StoryChanged,
+                    "generation target no longer exists",
+                )
+            })?;
         let metadata = GeneratedScriptMetadata {
             project_name: conn
                 .query_row("SELECT name FROM project WHERE id=1", [], |row| row.get(0))
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| GenerationProblem::failed(error.to_string()))?,
             start_ms: node.time_range.start_ms,
             end_ms: node.time_range.end_ms,
         };
         if let Some(binding) = &inputs.target_binding {
-            crate::script_generation_target::validate_admission(&conn, binding)
-                .map_err(|error| error.to_string())?;
+            crate::script_generation_target::validate_admission(&conn, binding)?;
         }
         let command_id = Uuid::new_v4();
         let blocks =
-            crate::script_store::load_blocks(&conn, &script_scene_layout::segment_id(node.id))
-                .map_err(|error| error.to_string())?;
+            crate::script_store::load_blocks(&conn, &script_scene_layout::segment_id(node.id))?;
         let scene = SceneLayout::read(&blocks)
-            .and_then(|layout| layout.assemble(node.id, &gap_texts, command_id))
-            .map_err(|error| error.to_string())?;
+            .and_then(|layout| layout.assemble(node.id, &gap_texts, command_id))?;
         let command = generated_script_block_command(
             command_id,
             node_uuid,
             metadata,
             scene.primary().clone(),
-        )?;
+        )
+        .map_err(GenerationProblem::failed)?;
         script_document_command::apply_generated_script_block(
             &mut conn,
             &CommandEnvelope {
@@ -656,11 +695,16 @@ async fn persist_generated_scene(
             },
             0,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| match error {
+            ScriptDocumentCommandError::Store(error) => error.into(),
+            error => GenerationProblem::failed(error.to_string()),
+        })?;
         Ok(())
     })
     .await
-    .map_err(|error| format!("script persistence task failed: {error}"))?
+    .map_err(|error| {
+        GenerationProblem::failed(format!("script persistence task failed: {error}"))
+    })?
 }
 
 async fn persist_node_content_status(

@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::backend_task::BackendTaskSupervisor;
+use crate::fill_gaps::FillRun;
+use crate::generation_problem::GenerationProblemKind;
 use crate::persistence;
 use crate::project_database::ProjectDatabase;
 use crate::vector_store::VectorStore;
@@ -72,6 +74,11 @@ pub enum ServerEvent {
     GenerationError {
         node_id: uuid::Uuid,
         error: String,
+        reason: GenerationProblemKind,
+    },
+    /// Every change to a run that writes several scenes, as the whole run.
+    FillChanged {
+        run: FillRun,
     },
     BibleChanged,
     ScriptChanged,
@@ -106,11 +113,31 @@ pub struct AiConfig {
     /// prompt is kept within it.
     #[serde(default = "default_context_tokens")]
     pub context_tokens: usize,
+    /// Use what the server says it holds instead, when it says so.
+    #[serde(default = "yes")]
+    pub context_from_model: bool,
     /// Ask what a scene settles before writing it. Costs a few more model calls.
     #[serde(default = "yes")]
     pub plan_scenes: bool,
     pub base_url: String,
     pub api_key: Option<String>,
+}
+
+/// A context size and the server and model it was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ServedContext {
+    pub source: (BackendType, String, String),
+    pub tokens: usize,
+}
+
+impl ServedContext {
+    pub fn source_of(config: &AiConfig) -> (BackendType, String, String) {
+        (
+            config.backend_type,
+            config.base_url.clone(),
+            config.model.clone(),
+        )
+    }
 }
 
 fn default_context_tokens() -> usize {
@@ -129,6 +156,7 @@ impl Default for AiConfig {
             temperature: constants::DEFAULT_TEMPERATURE,
             max_tokens: constants::DEFAULT_MAX_TOKENS,
             context_tokens: constants::DEFAULT_CONTEXT_TOKENS,
+            context_from_model: true,
             plan_scenes: true,
             base_url: constants::DEFAULT_LLAMACPP_URL.into(),
             api_key: None,
@@ -153,6 +181,10 @@ pub struct AppState {
     pub ai_config: Arc<Mutex<AiConfig>>,
     /// Node IDs currently being generated — prevents duplicate requests.
     pub generating: Arc<Mutex<HashSet<uuid::Uuid>>>,
+    /// The last run that wrote several scenes, until another one or another project.
+    pub(crate) fill: Arc<Mutex<Option<FillRun>>>,
+    /// What the model server last said its context holds.
+    pub(crate) served_context: Arc<Mutex<Option<ServedContext>>>,
     /// Transitional test access to the active project path while older fixtures
     /// are moved onto `ProjectDatabase`.
     #[cfg(test)]
@@ -216,6 +248,8 @@ impl AppState {
             doc_update_tx,
             ai_config: Arc::new(Mutex::new(AiConfig::default())),
             generating: Arc::new(Mutex::new(HashSet::new())),
+            fill: Arc::default(),
+            served_context: Arc::default(),
             #[cfg(test)]
             project_path,
             project_database,
@@ -226,6 +260,19 @@ impl AppState {
             timeline_playhead_ms: Arc::new(Mutex::new(0)),
             task_supervisor,
         }
+    }
+
+    /// The settings a scene is written with: the size the server stated, unless
+    /// the writer set their own.
+    pub(crate) fn writing_config(&self) -> AiConfig {
+        let mut config = self.ai_config.lock().clone();
+        if config.context_from_model
+            && let Some(served) = self.served_context.lock().as_ref()
+            && served.source == ServedContext::source_of(&config)
+        {
+            config.context_tokens = served.tokens;
+        }
+        config
     }
 
     pub fn select_timeline_node(&self, node_id: Option<NodeId>) {

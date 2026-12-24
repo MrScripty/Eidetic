@@ -1,10 +1,9 @@
 use eidetic_core::ai::backend::ChildPlan;
-use eidetic_server::ai_generation_service::{
-    self, AiGenerateBatchRequest, AiGenerateBatchResponse, AiGenerateRequest, AiGenerateResponse,
-};
+use eidetic_server::ai_generation_service::{self, AiGenerateRequest, AiGenerateResponse};
 use eidetic_server::ai_service::{
     self, AiConfigUpdate, AiContextPreview, AiGenerateChildrenRequest, AiStatus,
 };
+use eidetic_server::fill_gaps::{self, FillPreview, FillRequest, FillRun, FillScope};
 use eidetic_server::state::{AiConfig, AppState};
 use tauri::Manager;
 use uuid::Uuid;
@@ -58,12 +57,39 @@ pub async fn ai_generate_children(
 }
 
 #[tauri::command]
-pub async fn ai_generate_batch(
+pub fn ai_config(app: tauri::AppHandle) -> AiConfig {
+    ai_service::ai_config(&app.state::<AppState>())
+}
+
+#[tauri::command]
+pub async fn ai_fill_preview(
     app: tauri::AppHandle,
-    request: AiGenerateBatchRequest,
-) -> Result<AiGenerateBatchResponse, CommandError> {
+    request: FillScope,
+) -> Result<FillPreview, CommandError> {
     let state = app.state::<AppState>().inner().clone();
-    ai_generation_service::start_generation_batch(&state, request)
+    fill_gaps::preview_fill(&state, request)
         .await
         .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn ai_fill_start(
+    app: tauri::AppHandle,
+    request: FillRequest,
+) -> Result<FillRun, CommandError> {
+    let state = app.state::<AppState>().inner().clone();
+    fill_gaps::start_fill(&state, request)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+pub async fn ai_fill_stop(app: tauri::AppHandle) -> Option<FillRun> {
+    let state = app.state::<AppState>().inner().clone();
+    fill_gaps::stop_fill(&state).await
+}
+
+#[tauri::command]
+pub fn ai_fill_status(app: tauri::AppHandle) -> Option<FillRun> {
+    fill_gaps::fill_status(&app.state::<AppState>())
 }

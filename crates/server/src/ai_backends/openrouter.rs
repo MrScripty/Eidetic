@@ -157,7 +157,7 @@ impl OpenRouterBackend {
         chat::send(post).await
     }
 
-    pub async fn health_check(&self) -> Result<BackendStatus, Error> {
+    pub async fn health_check(&self, config: &AiConfig) -> Result<BackendStatus, Error> {
         // A lightweight check — just verify we can reach OpenRouter.
         match self
             .client
@@ -165,23 +165,29 @@ impl OpenRouterBackend {
             .send()
             .await
         {
-            Ok(resp) if resp.status().is_success() => Ok(BackendStatus {
-                connected: true,
-                model: String::new(),
-                backend_type: BackendType::OpenRouter,
-                message: "Connected to OpenRouter".into(),
-            }),
+            Ok(resp) if resp.status().is_success() => {
+                let models: serde_json::Value = resp.json().await.unwrap_or_default();
+                Ok(BackendStatus {
+                    connected: true,
+                    model: String::new(),
+                    backend_type: BackendType::OpenRouter,
+                    message: "Connected to OpenRouter".into(),
+                    context_tokens: super::context_from_models(&models, &config.model),
+                })
+            }
             Ok(resp) => Ok(BackendStatus {
                 connected: false,
                 model: String::new(),
                 backend_type: BackendType::OpenRouter,
                 message: format!("OpenRouter returned {}", resp.status()),
+                context_tokens: None,
             }),
             Err(e) => Ok(BackendStatus {
                 connected: false,
                 model: String::new(),
                 backend_type: BackendType::OpenRouter,
                 message: format!("Cannot reach OpenRouter: {e}"),
+                context_tokens: None,
             }),
         }
     }

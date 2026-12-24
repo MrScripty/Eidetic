@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::model::{Model, done, settles};
 use super::story::{fact, harbour};
+use crate::fill_gaps::FillRequest;
 
 #[tokio::test]
 async fn regenerating_retires_the_old_drafts_facts_and_no_others() {
@@ -151,8 +152,12 @@ async fn beats_of_one_scene_share_its_memory_and_answer_for_their_own_facts() {
         &["Mara hides it.", "Jonas shouts."],
     );
     let scene = world.scenes[0];
-    world.start_batch(scene).await;
-    world.finished(2).await.unwrap();
+    let request = FillRequest {
+        within: Some(scene.0),
+        ..FillRequest::default()
+    };
+    world.fill(request).await.unwrap();
+    world.filled().await;
     let prompt = &model.prose()[1];
     assert!(model.plans()[2].contains("Plan only the beat \"Beat 2\""));
     assert!(prompt.contains("Write the screenplay for the following beat"));

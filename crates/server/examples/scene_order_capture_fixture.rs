@@ -195,7 +195,7 @@ async fn prepare(state: &AppState) -> Result<serde_json::Value, Box<dyn std::err
     })
     .await?;
     while let Ok(event) = events.try_recv() {
-        if let eidetic_server::state::ServerEvent::GenerationError { node_id, error } = event
+        if let eidetic_server::state::ServerEvent::GenerationError { node_id, error, .. } = event
             && node_id == b.0
         {
             return Err(format!("qualification generation failed: {error}").into());

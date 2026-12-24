@@ -7,7 +7,7 @@ This directory implements server-side adapters that translate core AI requests i
 | File/Folder | Description |
 |-------------|-------------|
 | `mod.rs` | Shared backend trait and adapter selection. |
-| `llamacpp.rs` | Local Pumas llama.cpp OpenAI-compatible adapter. |
+| `llamacpp.rs` | Local Pumas llama.cpp OpenAI-compatible adapter, and the context size its server reports. |
 | `openrouter.rs` | OpenRouter HTTP adapter. |
 | `chat.rs` | One whole reply with tool calls, and what a server says about supporting them. |
 | `sse.rs` | Shared stateful SSE framing, completion validation and transport error propagation. |

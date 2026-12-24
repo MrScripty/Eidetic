@@ -111,7 +111,9 @@ async fn save_generated(
     if inputs.target_binding.is_none() {
         inputs.target_binding = Some(captured_target(&path, node_uuid));
     }
-    persist_generated_scene(path, node_uuid, vec![text], inputs).await
+    persist_generated_scene(path, node_uuid, vec![text], inputs)
+        .await
+        .map_err(|problem| problem.message)
 }
 
 fn captured_target(
@@ -810,7 +812,7 @@ async fn assert_failed_stream(
                 assert_eq!(node_id, fixture.node_id.0);
                 progress.push((token, tokens_generated));
             }
-            ServerEvent::GenerationError { node_id, error } => {
+            ServerEvent::GenerationError { node_id, error, .. } => {
                 assert_eq!(node_id, fixture.node_id.0);
                 errors.push(error);
             }

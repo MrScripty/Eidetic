@@ -7,10 +7,9 @@ use eidetic_core::timeline::node::{NodeId, StoryLevel, StoryNode};
 use eidetic_core::timeline::timing::TimeRange;
 use uuid::Uuid;
 
-use crate::ai_generation_service::{
-    AiGenerateBatchRequest, AiGenerateRequest, start_generation, start_generation_batch,
-};
+use crate::ai_generation_service::{AiGenerateRequest, start_generation};
 use crate::command_service;
+use crate::fill_gaps::{FillRequest, FillRun, FillRunState, start_fill};
 use crate::state::{AppState, ServerEvent};
 use crate::story_memory::Fact;
 
@@ -180,16 +179,25 @@ impl World {
         .map_err(|error| error.message().to_owned())
     }
 
-    pub async fn start_batch(&mut self, parent: NodeId) {
+    pub async fn fill(&mut self, request: FillRequest) -> Result<FillRun, String> {
         self.events = Some(self.state.events_tx.subscribe());
-        start_generation_batch(
-            &self.state,
-            AiGenerateBatchRequest {
-                parent_node_id: parent.0,
-            },
-        )
+        start_fill(&self.state, request)
+            .await
+            .map_err(|error| error.message().to_owned())
+    }
+
+    /// The run once it is over.
+    pub async fn filled(&mut self) -> FillRun {
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                match crate::fill_gaps::fill_status(&self.state) {
+                    Some(run) if run.state != FillRunState::Running => return run,
+                    _ => tokio::time::sleep(std::time::Duration::from_millis(5)).await,
+                }
+            }
+        })
         .await
-        .unwrap();
+        .expect("the run ends")
     }
 
     /// Everything sent until `count` generations have ended; the first failure
@@ -206,7 +214,7 @@ impl World {
                 .unwrap();
             match &event {
                 ServerEvent::GenerationComplete { node_id } => ended.push(*node_id),
-                ServerEvent::GenerationError { node_id, error } => {
+                ServerEvent::GenerationError { node_id, error, .. } => {
                     ended.push(*node_id);
                     failure.get_or_insert(error.clone());
                 }
@@ -306,6 +314,42 @@ impl World {
         crate::script_store::create_schema(&conn).unwrap();
         let segment = crate::script_scene_layout::segment_id(self.scenes[scene - 1]);
         crate::script_store::load_blocks(&conn, &segment).unwrap()
+    }
+
+    /// Replace a scene's only block with the writer's words, as the page does.
+    pub async fn rewrite(&self, scene: usize, text: &str) {
+        let block = self.blocks(scene).remove(0);
+        crate::script_scene_service::revise_scene(
+            &self.state,
+            CommandEnvelope::new(ReviseSceneCommand {
+                document_id: ScriptDocumentId::new("script.document.main").unwrap(),
+                source_node_id: self.scenes[scene - 1],
+                expected_blocks: vec![SceneBlockRef {
+                    block_id: block.block.id.clone(),
+                    revision_event_id: block.revision_event_id.unwrap(),
+                }],
+                blocks: vec![SceneBlockDraft {
+                    block_id: Some(block.block.id),
+                    block_kind: block.block.block_kind,
+                    text: text.into(),
+                }],
+            }),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The scenes that may no longer fit, counted from one.
+    pub fn changed_scenes(&self) -> Vec<usize> {
+        let conn = crate::sqlite::open_write_connection(&self.path).unwrap();
+        (1..=self.scenes.len())
+            .filter(|scene| {
+                let segment = crate::script_scene_layout::segment_id(self.scenes[scene - 1]);
+                crate::script_impact_projection::load_impact(&conn, &segment)
+                    .unwrap()
+                    .is_some_and(|impact| impact.needs_review)
+            })
+            .collect()
     }
 
     pub fn text(&self, scene: usize) -> String {

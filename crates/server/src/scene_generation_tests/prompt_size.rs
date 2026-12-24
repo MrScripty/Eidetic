@@ -3,6 +3,7 @@
 use eidetic_core::contracts::*;
 
 use super::model::{Model, gaps};
+use super::story::harbour;
 use super::world::World;
 use crate::scene_prompt::{budget, cost};
 use crate::story_memory::service::record_facts;
@@ -205,6 +206,77 @@ async fn a_large_project_keeps_the_scene_prompt_within_its_budget() {
         config.plan_scenes = false;
     }
     let error = world.generate(TARGET).await.unwrap_err();
-    assert!(error.contains("Raise the context size"), "{error}");
+    assert!(error.contains("use a model that reads more"), "{error}");
     assert!(model.prose().is_empty());
+}
+
+#[tokio::test]
+async fn the_servers_own_context_size_is_used_unless_the_writer_chose_one() {
+    let mut world = harbour(&["Mara waits at the Old Pier."]).await;
+    let model = Model::serve(&world, [], &["Mara waits."]);
+    let used = |world: &World| world.state.writing_config().context_tokens;
+    let default = world.state.ai_config.lock().context_tokens;
+    let status = crate::ai_service::get_ai_status(&world.state).await;
+    assert_eq!((status.context_tokens, used(&world)), (None, default));
+
+    model.holds(1200);
+    let status = crate::ai_service::get_ai_status(&world.state).await;
+    assert_eq!((status.context_tokens, used(&world)), (Some(1200), 1200));
+    let refusal = world.generate(1).await.unwrap_err();
+    assert!(refusal.contains("the model has room for"), "{refusal}");
+    // A server started again with more room is noticed at the next attempt.
+    model.holds(16_384);
+    world.generate(1).await.unwrap();
+    assert_eq!(used(&world), 16_384);
+    model.holds(1200);
+    model.add([], &["Mara waits."]);
+
+    world.state.ai_config.lock().context_from_model = false;
+    assert_eq!(used(&world), default);
+    world.generate(1).await.unwrap();
+    // A size read from one model says nothing about another.
+    let mut config = world.state.ai_config.lock().clone();
+    config.context_from_model = true;
+    config.model = "another".into();
+    *world.state.ai_config.lock() = config;
+    assert_eq!(used(&world), default);
+}
+
+#[tokio::test]
+async fn a_server_that_is_gone_is_not_reported_as_too_small() {
+    let mut world = harbour(&["Mara waits at the Old Pier."]).await;
+    let mut config = world.state.ai_config.lock().clone();
+    config.base_url = "http://127.0.0.1:9/v1".into();
+    config.context_from_model = true;
+    let default = config.context_tokens;
+    *world.state.served_context.lock() = Some(crate::state::ServedContext {
+        source: crate::state::ServedContext::source_of(&config),
+        tokens: 300,
+    });
+    *world.state.ai_config.lock() = config;
+    assert_eq!(world.state.writing_config().context_tokens, 300);
+
+    let refusal = world.generate(1).await.unwrap_err();
+    assert!(!refusal.contains("room for"), "{refusal}");
+    assert_eq!(world.state.writing_config().context_tokens, default);
+}
+
+#[tokio::test]
+async fn a_server_that_never_states_its_size_does_not_hold_up_a_scene() {
+    let world = harbour(&["Mara waits at the Old Pier."]).await;
+    // It accepts connections and never answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = world.state.ai_config.lock().clone();
+    config.base_url = format!("http://{}/v1", silent.local_addr().unwrap());
+    config.context_from_model = true;
+    let source = crate::state::ServedContext::source_of(&config);
+    *world.state.served_context.lock() = Some(crate::state::ServedContext {
+        source,
+        tokens: 4096,
+    });
+    *world.state.ai_config.lock() = config;
+    let started = std::time::Instant::now();
+    crate::ai_service::read_served_context(&world.state).await;
+    assert!(started.elapsed() < std::time::Duration::from_secs(9));
+    assert_eq!(world.state.writing_config().context_tokens, 4096);
 }

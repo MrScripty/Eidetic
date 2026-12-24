@@ -50,7 +50,7 @@ pub(crate) fn fit(request: &mut GenerateRequest, budget: usize) -> Result<ChatPr
         }
         if !leave_one_out(request) {
             return Err(format!(
-                "This scene's notes, your own lines and the facts it must respect come to about {size} tokens, and the model has room for {budget}. Raise the context size in the AI settings, or split the scene."
+                "This scene's notes, your own lines and what the story has already settled come to about {size} tokens, and the model has room for {budget}. Split the scene, or use a model that reads more at once."
             ));
         }
     };

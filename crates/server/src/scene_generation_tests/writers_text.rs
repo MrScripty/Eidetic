@@ -42,19 +42,6 @@ async fn a_line_or_a_note_is_enough_to_generate_a_scene() {
 }
 
 #[tokio::test]
-async fn a_batch_follows_the_same_rule_and_goes_on_past_an_empty_scene() {
-    let mut world = harbour(&["", "", "Mara leaves."]).await;
-    world.line(2, ScriptBlockKind::Action, "Rain.").await;
-    let model = Model::serve(&world, [], &[&gaps(&["Mara waits.", ""]), "Mara leaves."]);
-    let parent = world.sequences[0];
-    world.start_batch(parent).await;
-    assert_eq!(world.finished(3).await.unwrap_err(), NOTHING);
-    assert_eq!(model.prose().len(), 2);
-    assert!(world.blocks(1).is_empty());
-    assert!(world.text(2).contains("Mara waits.") && world.text(3) == "Mara leaves.");
-}
-
-#[tokio::test]
 async fn an_outline_still_needs_a_note() {
     let mut world = harbour(&["Mara waits."]).await;
     let conn = crate::sqlite::open_write_connection(&world.path).unwrap();
@@ -184,7 +171,7 @@ async fn a_writers_line_against_a_known_fact_becomes_a_question_without_a_model_
 }
 
 /// Save a scene as the page editor does: every element of it, in one command.
-async fn save_page(world: &World, elements: &[(ScriptBlockKind, &str)]) {
+pub(super) async fn save_page(world: &World, elements: &[(ScriptBlockKind, &str)]) {
     let saved = world.blocks(1);
     let mut unclaimed = saved.clone();
     let blocks = elements

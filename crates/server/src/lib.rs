@@ -51,6 +51,8 @@ pub(crate) mod context_stack_projection;
 pub(crate) mod embeddings;
 pub mod export;
 pub mod export_service;
+pub mod fill_gaps;
+pub mod generation_problem;
 pub(crate) mod history_read_store;
 pub(crate) mod history_store;
 pub mod model_endpoint_resolver;

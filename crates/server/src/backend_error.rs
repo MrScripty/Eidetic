@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::generation_problem::GenerationProblem;
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BackendError {
     #[error("{0}")]
@@ -10,6 +12,8 @@ pub enum BackendError {
     Conflict(String),
     #[error("{0}")]
     Internal(String),
+    #[error("{}", .0.message)]
+    Generation(GenerationProblem),
 }
 
 impl BackendError {
@@ -39,6 +43,7 @@ impl BackendError {
             | Self::BadRequest(message)
             | Self::Conflict(message)
             | Self::Internal(message) => message,
+            Self::Generation(problem) => &problem.message,
         }
     }
 }

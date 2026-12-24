@@ -15,6 +15,8 @@ struct Script {
     plans: VecDeque<(u16, Value)>,
     prose: VecDeque<String>,
     requests: Vec<Value>,
+    /// What `/props` says the server holds.
+    context: Option<usize>,
 }
 
 pub(super) struct Model {
@@ -39,7 +41,7 @@ impl Model {
             script: Arc::new(Mutex::new(Script {
                 plans: plans.into_iter().collect(),
                 prose: prose.iter().map(|text| (*text).to_owned()).collect(),
-                requests: Vec::new(),
+                ..Script::default()
             })),
             held: Arc::default(),
         };
@@ -59,6 +61,10 @@ impl Model {
         script
             .prose
             .extend(prose.iter().map(|text| (*text).to_owned()));
+    }
+
+    pub fn holds(&self, context: usize) {
+        self.script.lock().unwrap().context = Some(context);
     }
 
     /// Keep prose answers back until `release`.
@@ -115,7 +121,10 @@ fn answer(mut stream: TcpStream, script: &Mutex<Script>, held: &(Mutex<bool>, Co
         return;
     };
     let (status, kind, reply) = if head.starts_with("GET /props") {
-        let caps = json!({"chat_template_caps": {"supports_tools": true}});
+        let caps = json!({
+            "chat_template_caps": {"supports_tools": true},
+            "default_generation_settings": {"n_ctx": script.lock().unwrap().context}
+        });
         (200, "application/json", caps.to_string())
     } else if head.starts_with("GET ") {
         let models = json!({"data": [{"id": "synthetic"}]});

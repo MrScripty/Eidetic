@@ -69,10 +69,10 @@ impl Backend {
         }
     }
 
-    pub async fn health_check(&self) -> Result<BackendStatus, Error> {
+    pub async fn health_check(&self, config: &AiConfig) -> Result<BackendStatus, Error> {
         match self {
-            Backend::LlamaCpp(b) => b.health_check().await,
-            Backend::OpenRouter(b) => b.health_check().await,
+            Backend::LlamaCpp(b) => b.health_check(config).await,
+            Backend::OpenRouter(b) => b.health_check(config).await,
         }
     }
 }
@@ -84,7 +84,67 @@ pub(crate) struct BackendStatus {
     pub model: String,
     pub backend_type: BackendType,
     pub message: String,
+    /// Tokens the served model's context holds, when the server states it.
+    pub context_tokens: Option<usize>,
+}
+
+/// What a `/v1/models` entry says the served context holds. vLLM and OpenRouter
+/// state it. The size a model was trained with is not what it is served with,
+/// so llama.cpp's `n_ctx_train` is never used.
+fn context_from_models(body: &serde_json::Value, model: &str) -> Option<usize> {
+    let entry = body["data"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["id"] == model)?;
+    [
+        &entry["max_model_len"],
+        &entry["context_length"],
+        &entry["meta"]["n_ctx"],
+    ]
+    .into_iter()
+    .find_map(tokens)
+}
+
+/// What llama.cpp's `/props` says one request may use.
+fn context_from_props(body: &serde_json::Value) -> Option<usize> {
+    tokens(&body["default_generation_settings"]["n_ctx"])
+}
+
+fn tokens(value: &serde_json::Value) -> Option<usize> {
+    value
+        .as_u64()
+        .filter(|tokens| *tokens > 0)
+        .and_then(|tokens| usize::try_from(tokens).ok())
 }
 
 #[cfg(test)]
 pub(crate) mod transport_tests;
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{context_from_models, context_from_props};
+
+    #[test]
+    fn a_context_size_is_only_what_the_server_states_it_serves() {
+        let models = json!({"data": [
+            {"id": "vllm", "max_model_len": 32768},
+            {"id": "router", "context_length": 131072},
+            {"id": "llama", "meta": {"n_ctx_train": 262144}},
+            {"id": "zero", "context_length": 0}
+        ]});
+        for (model, size) in [
+            ("vllm", Some(32768)),
+            ("router", Some(131072)),
+            ("llama", None),
+            ("zero", None),
+            ("missing", None),
+        ] {
+            assert_eq!(context_from_models(&models, model), size, "{model}");
+        }
+        let props = json!({"default_generation_settings": {"n_ctx": 8192}});
+        assert_eq!(context_from_props(&props), Some(8192));
+        assert_eq!(context_from_props(&json!({})), None);
+    }
+}

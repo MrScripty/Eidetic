@@ -8,6 +8,9 @@ use eidetic_core::error::Error;
 use super::BackendStatus;
 use super::chat::{self, ChatError, ChatReply, ChatRequest, ToolSupport};
 
+/// A server without `/props` may hold the request open instead of refusing it.
+const PROPS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub(crate) struct LlamaCppBackend {
     client: Client,
     base_url: String,
@@ -137,17 +140,36 @@ impl LlamaCppBackend {
         if stated != ToolSupport::Unknown {
             return stated;
         }
-        let root = self.base_url.trim_end_matches("/v1");
-        ask(format!("{root}/props"))
+        self.props(config)
             .await
             .map_or(ToolSupport::Unknown, |body| chat::support_from_props(&body))
     }
 
-    pub async fn health_check(&self) -> Result<BackendStatus, Error> {
+    /// What llama.cpp says about itself. Other servers have no such page.
+    async fn props(&self, config: &AiConfig) -> Option<serde_json::Value> {
+        let root = self.base_url.trim_end_matches("/v1");
+        let get = self.client.get(format!("{root}/props")).timeout(PROPS_WAIT);
+        let reply = self.authorized(get, config).send().await.ok()?;
+        reply.error_for_status().ok()?.json().await.ok()
+    }
+
+    pub async fn health_check(&self, config: &AiConfig) -> Result<BackendStatus, Error> {
         match self.client.get(self.models_url()).send().await {
             Ok(resp) if resp.status().is_success() => {
                 let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
                 let model = first_model_id(&body).unwrap_or_default();
+                let served = match config.model.as_str() {
+                    "" => &model,
+                    auto if auto.eq_ignore_ascii_case("auto") => &model,
+                    chosen => chosen,
+                };
+                let context_tokens = match super::context_from_models(&body, served) {
+                    Some(tokens) => Some(tokens),
+                    None => self
+                        .props(config)
+                        .await
+                        .and_then(|props| super::context_from_props(&props)),
+                };
                 let message = if model.is_empty() {
                     "Connected to llama.cpp".to_owned()
                 } else {
@@ -159,6 +181,7 @@ impl LlamaCppBackend {
                     model,
                     backend_type: BackendType::LlamaCpp,
                     message,
+                    context_tokens,
                 })
             }
             Ok(resp) => Ok(BackendStatus {
@@ -166,12 +189,14 @@ impl LlamaCppBackend {
                 model: String::new(),
                 backend_type: BackendType::LlamaCpp,
                 message: format!("llama.cpp returned {}", resp.status()),
+                context_tokens: None,
             }),
             Err(e) => Ok(BackendStatus {
                 connected: false,
                 model: String::new(),
                 backend_type: BackendType::LlamaCpp,
                 message: format!("Cannot reach llama.cpp: {e}"),
+                context_tokens: None,
             }),
         }
     }

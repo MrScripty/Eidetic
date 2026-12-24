@@ -20,7 +20,7 @@ use crate::ai_backends::Backend;
 use crate::backend_error::BackendError;
 use crate::history_store::HistoryStoreError;
 use crate::prompt_format::build_chat_prompt;
-use crate::state::{AiConfig, AppState, BackendType};
+use crate::state::{AiConfig, AppState, BackendType, ServedContext};
 use crate::story_memory::read::{Memory, ReadError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +30,9 @@ pub struct AiStatus {
     pub connected: bool,
     pub message: Option<String>,
     pub error: Option<String>,
+    /// What the server says its context holds, when it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -39,6 +42,7 @@ pub struct AiConfigUpdate {
     pub temperature: Option<f32>,
     pub max_tokens: Option<usize>,
     pub context_tokens: Option<usize>,
+    pub context_from_model: Option<bool>,
     pub plan_scenes: Option<bool>,
     pub base_url: Option<String>,
     pub api_key: Option<Option<String>>,
@@ -57,26 +61,64 @@ pub struct AiGenerateChildrenRequest {
     pub story_time_ms: Option<u64>,
 }
 
+/// The longest a scene waits to learn how much the model holds.
+const SERVED_CONTEXT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Learn how much the model holds before a scene is fitted to it. A local server
+/// may have been started again with another size since the last look.
+pub(crate) async fn read_served_context(state: &AppState) {
+    let config = state.ai_config.lock().clone();
+    let known = state
+        .served_context
+        .lock()
+        .as_ref()
+        .is_some_and(|served| served.source == ServedContext::source_of(&config));
+    if !config.context_from_model || (known && config.backend_type != BackendType::LlamaCpp) {
+        return;
+    }
+    // A server that is slow to say keeps the size it last gave.
+    let status = tokio::time::timeout(SERVED_CONTEXT_WAIT, get_ai_status(state)).await;
+    if status.is_ok_and(|status| !status.connected) {
+        // An old size would hide that the server is gone.
+        *state.served_context.lock() = None;
+    }
+}
+
 pub async fn get_ai_status(state: &AppState) -> AiStatus {
     let config = state.ai_config.lock().clone();
     let backend = Backend::from_config(&config);
 
-    match backend.health_check().await {
-        Ok(status) => AiStatus {
-            backend: config.backend_type,
-            model: display_model(&config, &status.model),
-            connected: status.connected,
-            message: Some(status.message),
-            error: None,
-        },
+    match backend.health_check(&config).await {
+        Ok(status) => {
+            if status.connected {
+                *state.served_context.lock() = status.context_tokens.map(|tokens| ServedContext {
+                    source: ServedContext::source_of(&config),
+                    tokens,
+                });
+            }
+            AiStatus {
+                backend: config.backend_type,
+                model: display_model(&config, &status.model),
+                connected: status.connected,
+                message: Some(status.message),
+                error: None,
+                context_tokens: status.context_tokens,
+            }
+        }
         Err(error) => AiStatus {
             backend: config.backend_type,
             model: config.model,
             connected: false,
             message: None,
             error: Some(error.to_string()),
+            context_tokens: None,
         },
     }
+}
+
+/// The settings in use.
+pub fn ai_config(state: &AppState) -> AiConfig {
+    state.ai_config.lock().clone()
 }
 
 pub async fn preview_ai_context(
@@ -97,7 +139,7 @@ pub async fn preview_ai_context_at_story_time(
         .map_err(|error| BackendError::BadRequest(error.to_string()))?;
     attach_ai_generation_context_at_story_time(&mut request, project_path, node_id, story_time_ms)
         .await?;
-    let budget = crate::scene_prompt::budget(&state.ai_config.lock());
+    let budget = crate::scene_prompt::budget(&state.writing_config());
     let prompt = if crate::scene_prompt::writes_prose(request.target_node.level) {
         // A scene too large to send is still worth looking at.
         crate::scene_prompt::fit(&mut request, budget)
@@ -128,6 +170,9 @@ pub fn update_ai_config(state: &AppState, update: AiConfigUpdate) -> AiConfig {
     }
     if let Some(context_tokens) = update.context_tokens {
         config.context_tokens = context_tokens;
+    }
+    if let Some(context_from_model) = update.context_from_model {
+        config.context_from_model = context_from_model;
     }
     if let Some(plan_scenes) = update.plan_scenes {
         config.plan_scenes = plan_scenes;
@@ -376,6 +421,7 @@ mod tests {
                 temperature: Some(0.2),
                 max_tokens: Some(1024),
                 context_tokens: Some(8192),
+                context_from_model: Some(false),
                 plan_scenes: Some(false),
                 base_url: Some("https://example.test/v1".to_string()),
                 api_key: Some(Some(String::new())),
@@ -387,7 +433,7 @@ mod tests {
         assert_eq!(config.temperature, 0.2);
         assert_eq!(config.max_tokens, 1024);
         assert_eq!(config.context_tokens, 8192);
-        assert!(!config.plan_scenes);
+        assert!(!config.plan_scenes && !config.context_from_model);
         assert_eq!(config.base_url, "https://example.test/v1");
         assert_eq!(config.api_key, None);
     }

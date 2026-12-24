@@ -11,7 +11,8 @@ entry points over backend services.
 | File/Folder | Description |
 | ----------- | ----------- |
 | `main.rs` | Desktop application entry point and Tauri builder wiring. |
-| `ai_commands.rs` | AI command transport including explicit optional fictional-time context preview. |
+| `ai_commands.rs` | AI command transport: one scene, every missing scene, stopping that run, settings, and explicit optional fictional-time context preview. |
+| `error.rs` | Command failures as a message with a typed kind, and the reason when the AI did not write. |
 | `commands/` | Tauri command adapters over backend service APIs. |
 | `projections/` | Tauri projection readers over backend projection services. |
 | `bevy_graph_host/` | Native story-bible graph renderer host and lifecycle owner. |

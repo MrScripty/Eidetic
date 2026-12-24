@@ -158,8 +158,8 @@ impl Provider {
         let (release, released) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || {
             for answer in answers {
-                let (mut socket, _) = listener.accept().unwrap();
-                observed.send(read_request(&mut socket)).unwrap();
+                let (mut socket, request) = next_chat(&listener);
+                observed.send(request).unwrap();
                 released.recv_timeout(Duration::from_secs(10)).unwrap();
                 // Split mid-label, as a real token stream may.
                 let frames: String = answer
@@ -208,7 +208,23 @@ impl Provider {
     }
 }
 
-fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
+/// The next request for text. This server says nothing about its models, which
+/// the app asks before each scene.
+fn next_chat(listener: &TcpListener) -> (std::net::TcpStream, serde_json::Value) {
+    loop {
+        let (mut socket, _) = listener.accept().unwrap();
+        if let Some(request) = read_request(&mut socket) {
+            return (socket, request);
+        }
+        write!(
+            socket,
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+    }
+}
+
+fn read_request(socket: &mut std::net::TcpStream) -> Option<serde_json::Value> {
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
@@ -220,6 +236,9 @@ fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
         request.extend_from_slice(&buffer[..count]);
         if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
             let header = String::from_utf8_lossy(&request[..end]).to_lowercase();
+            if header.starts_with("get /v1/models ") {
+                return None;
+            }
             assert!(header.starts_with("post /v1/chat/completions http/1.1"));
             let length: usize = header
                 .lines()
@@ -228,7 +247,7 @@ fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
                 .parse()
                 .unwrap();
             if request.len() >= end + 4 + length {
-                return serde_json::from_slice(&request[end + 4..end + 4 + length]).unwrap();
+                return Some(serde_json::from_slice(&request[end + 4..end + 4 + length]).unwrap());
             }
         }
     }
@@ -324,7 +343,7 @@ async fn terminal(
         loop {
             match events.recv().await.unwrap() {
                 ServerEvent::GenerationComplete { node_id } if node_id == f.node.0 => return Ok(()),
-                ServerEvent::GenerationError { node_id, error } if node_id == f.node.0 => {
+                ServerEvent::GenerationError { node_id, error, .. } if node_id == f.node.0 => {
                     return Err(error);
                 }
                 _ => {}

@@ -5,10 +5,11 @@ use serde_json::json;
 use super::model::{Model, done, settles};
 use super::story::{fact, harbour};
 use crate::ai_generation_service::{restore_interrupted, stop_generations};
+use crate::fill_gaps::{FillItemState, FillRequest, FillRunState};
 use crate::state::ServerEvent;
 
 #[tokio::test]
-async fn closing_the_project_stops_a_batch_and_leaves_nothing_of_the_unsaved_scene() {
+async fn closing_the_project_stops_a_run_and_leaves_nothing_of_the_unsaved_scene() {
     let mut world = harbour(&["Mara waits.", "Mara leaves.", "Jonas sails."]).await;
     let model = Model::serve(
         &world,
@@ -19,8 +20,7 @@ async fn closing_the_project_stops_a_batch_and_leaves_nothing_of_the_unsaved_sce
         &["One.", "Two.", "Three."],
     );
     model.hold();
-    let parent = world.sequences[0];
-    world.start_batch(parent).await;
+    world.fill(FillRequest::default()).await.unwrap();
     model.asked_for_prose(1).await;
     let mut events = world.state.events_tx.subscribe();
     let gate = world.state.project_session_gate.clone().lock_owned().await;
@@ -31,6 +31,19 @@ async fn closing_the_project_stops_a_batch_and_leaves_nothing_of_the_unsaved_sce
         events.try_recv(),
         Ok(ServerEvent::GenerationError { node_id, .. }) if node_id == world.scenes[0].0
     ));
+    let run = std::iter::from_fn(|| events.try_recv().ok()).find_map(|event| match event {
+        ServerEvent::FillChanged { run } => Some(run),
+        _ => None,
+    });
+    let run = run.expect("the run's end is announced");
+    assert_eq!(run.state, FillRunState::Stopped);
+    assert!(
+        run.items
+            .iter()
+            .all(|item| item.state == FillItemState::Waiting)
+    );
+    // The next project does not inherit it.
+    assert!(crate::fill_gaps::fill_status(&world.state).is_none());
     assert!(world.state.generating.lock().is_empty());
     assert!(world.facts().is_empty());
     assert!((1..=3).all(|scene| world.blocks(scene).is_empty()));
