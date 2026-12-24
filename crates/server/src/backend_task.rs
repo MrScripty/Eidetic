@@ -58,6 +58,27 @@ impl BackendTaskSupervisor {
         }
     }
 
+    /// Stop the tasks with one of these names and wait until they are gone.
+    pub async fn stop_named(&self, names: &[&str]) {
+        let named = {
+            let mut tasks = self.tasks.lock();
+            let (named, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *tasks)
+                .into_iter()
+                .partition(|task| names.contains(&task.name));
+            *tasks = others;
+            named
+        };
+        for task in &named {
+            tracing::info!("stopping backend task: {}", task.name);
+            task.handle.abort();
+        }
+        let mut stopped = Vec::with_capacity(named.len());
+        for task in named {
+            stopped.push((task.name, task.handle.await));
+        }
+        observe_completed_tasks(stopped);
+    }
+
     pub fn abort_all(&self) {
         let tasks = self.take_tasks();
         for task in tasks {
@@ -250,6 +271,24 @@ mod lifecycle_tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn stopping_by_name_ends_only_those_tasks() {
+        let supervisor = BackendTaskSupervisor::default();
+        let (cleanup, mut cleaned) = oneshot::channel();
+        let (started, running) = oneshot::channel();
+        supervisor.spawn("generation", async move {
+            let _cleanup = NotifyOnDrop(Some(cleanup));
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        supervisor.spawn("other", std::future::pending());
+        running.await.unwrap();
+        supervisor.stop_named(&["generation"]).await;
+        assert!(matches!(cleaned.try_recv(), Ok(())));
+        assert_eq!(supervisor.active_task_count(), 1);
+        supervisor.shutdown_all().await;
     }
 
     #[tokio::test]
