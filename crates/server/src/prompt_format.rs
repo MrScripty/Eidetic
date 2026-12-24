@@ -171,10 +171,9 @@ fn build_user_message(request: &GenerateRequest) -> String {
                 ""
             };
             let text = sibling.best_text();
-            let preview = if text.len() > 200 {
-                format!("{}...", &text[..200])
-            } else {
-                text.to_string()
+            let preview = match text.char_indices().nth(200) {
+                Some((end, _)) => format!("{}...", &text[..end]),
+                None => text.to_string(),
             };
             user.push_str(&format!("- {}: {}{}\n", sibling.name, preview, marker));
         }
@@ -513,6 +512,25 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn long_sibling_notes_are_shortened_between_characters() {
+        let project = Template::MultiCam.build_project("Sibling preview");
+        let node_id = project.timeline.nodes[0].id;
+        let mut request = eidetic_core::ai::prompt::build_generate_request(&project, node_id)
+            .expect("generate request");
+        let mut sibling = request.target_node.clone();
+        sibling.id = eidetic_core::timeline::node::NodeId(uuid::Uuid::new_v4());
+        sibling.content.content.clear();
+        // Byte 200 falls inside a three-byte character.
+        sibling.content.notes = "雨".repeat(201);
+        request.siblings = vec![sibling];
+
+        let prompt = build_chat_prompt(&request);
+
+        assert!(prompt.user.contains(&format!(": {}...", "雨".repeat(200))));
+        assert!(!prompt.user.contains(&"雨".repeat(201)));
+    }
 
     #[test]
     fn chat_prompt_includes_affect_constraints() {
