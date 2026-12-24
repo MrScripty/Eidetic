@@ -23,6 +23,9 @@ pub mod constants {
     pub const DEFAULT_TEMPERATURE: f32 = 0.7;
     /// Default max tokens for generation.
     pub const DEFAULT_MAX_TOKENS: usize = 4096;
+    /// Default size of the model's context: what an 8B to 35B model on one
+    /// ordinary graphics card is usually served with.
+    pub const DEFAULT_CONTEXT_TOKENS: usize = 16_384;
     /// Default Pumas llama.cpp OpenAI-compatible base URL.
     pub const DEFAULT_LLAMACPP_URL: &str = "http://127.0.0.1:18080/v1";
     /// Reference document chunk size in characters.
@@ -49,6 +52,14 @@ pub enum ServerEvent {
         node_id: uuid::Uuid,
         system_prompt: String,
         user_prompt: String,
+    },
+    /// What a scene will settle, before its prose is written. Nothing here is
+    /// stored yet. `problem` says why there is no complete plan.
+    GenerationPlanned {
+        node_id: uuid::Uuid,
+        settles: Vec<String>,
+        questions: Vec<String>,
+        problem: Option<String>,
     },
     GenerationProgress {
         node_id: uuid::Uuid,
@@ -91,8 +102,23 @@ pub struct AiConfig {
     pub model: String,
     pub temperature: f32,
     pub max_tokens: usize,
+    /// Tokens the served model can hold, prompt and answer together. A scene's
+    /// prompt is kept within it.
+    #[serde(default = "default_context_tokens")]
+    pub context_tokens: usize,
+    /// Ask what a scene settles before writing it. Costs a few more model calls.
+    #[serde(default = "yes")]
+    pub plan_scenes: bool,
     pub base_url: String,
     pub api_key: Option<String>,
+}
+
+fn default_context_tokens() -> usize {
+    constants::DEFAULT_CONTEXT_TOKENS
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for AiConfig {
@@ -102,6 +128,8 @@ impl Default for AiConfig {
             model: constants::DEFAULT_AI_MODEL.into(),
             temperature: constants::DEFAULT_TEMPERATURE,
             max_tokens: constants::DEFAULT_MAX_TOKENS,
+            context_tokens: constants::DEFAULT_CONTEXT_TOKENS,
+            plan_scenes: true,
             base_url: constants::DEFAULT_LLAMACPP_URL.into(),
             api_key: None,
         }

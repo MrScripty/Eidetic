@@ -1,9 +1,7 @@
-use crate::ai::backend::{GenerateChildrenRequest, GenerateRequest};
+use crate::ai::backend::{GenerateChildrenRequest, GenerateRequest, StoryFormat};
 use crate::error::{Error, Result};
 use crate::project::Project;
 use crate::timeline::node::NodeId;
-
-use super::helpers::{gather_recap_context, gather_surrounding_context};
 
 /// Build a [`GenerateRequest`] for a specific story node from the project state.
 ///
@@ -12,7 +10,6 @@ use super::helpers::{gather_recap_context, gather_surrounding_context};
 /// - Ancestor chain (parent, grandparent, etc.)
 /// - Sibling nodes at the same level
 /// - Story bible context from graph-backed AI context projections when available
-/// - Surrounding content from sibling nodes
 pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<GenerateRequest> {
     let timeline = &project.timeline;
 
@@ -37,13 +34,6 @@ pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<Gene
     // Gather siblings at the same level.
     let siblings: Vec<_> = timeline.siblings_of(node_id).into_iter().cloned().collect();
 
-    // Gather surrounding context from siblings.
-    let mut surrounding_context = gather_surrounding_context(timeline, node_id);
-
-    // Gather cross-node recaps for continuity.
-    surrounding_context.preceding_recaps =
-        gather_recap_context(&project.timeline, &project.arcs, node_id);
-
     let time_budget_ms = target_node.time_range.duration_ms();
 
     Ok(GenerateRequest {
@@ -55,7 +45,7 @@ pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<Gene
         tagged_arcs,
         ancestor_chain,
         siblings,
-        surrounding_context,
+        format: StoryFormat::of(timeline),
         time_budget_ms,
         user_written_anchors: vec![],
         style_notes: None,
@@ -69,6 +59,7 @@ pub fn build_generate_request(project: &Project, node_id: NodeId) -> Result<Gene
         generation_target: None,
         affect_context: None,
         script_context: None,
+        story_brief: None,
     })
 }
 
@@ -96,10 +87,6 @@ pub fn build_generate_children_request(
         .cloned()
         .collect();
 
-    let mut surrounding_context = gather_surrounding_context(timeline, parent_node_id);
-    surrounding_context.preceding_recaps =
-        gather_recap_context(timeline, &project.arcs, parent_node_id);
-
     // Include episode structure for Premise → Act decomposition.
     let episode_structure = if parent_node.level == crate::timeline::node::StoryLevel::Premise {
         Some(timeline.structure.clone())
@@ -111,7 +98,7 @@ pub fn build_generate_children_request(
         parent_node,
         target_child_level,
         tagged_arcs,
-        surrounding_context,
+        format: StoryFormat::of(timeline),
         episode_structure,
         bible_context: None,
         affect_context: None,

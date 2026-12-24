@@ -111,7 +111,20 @@ pub(crate) fn validate(
         })
         .map(|input| input.segment_id.clone())
         .collect::<Vec<_>>();
-    if ordered != scope.segment_ids {
+    // The window is what was read. A size budget may have left some of it out of
+    // the prompt, so what was supplied is the rest of it, in the same order.
+    let mut window = scope.segment_ids.iter();
+    if !ordered.iter().all(|id| window.any(|read| read == id)) {
+        return Err(invalid());
+    }
+    let read = serde_json::to_string(&scope.segment_ids)?;
+    let known: usize = conn.query_row(
+        "SELECT count(*) FROM script_segments
+         WHERE document_id = 'script.document.main' AND id IN (SELECT value FROM json_each(?1))",
+        [read],
+        |row| row.get(0),
+    )?;
+    if known != scope.segment_ids.len() {
         return Err(invalid());
     }
     if let Some(event) = scope.revision_event_id {
@@ -234,7 +247,11 @@ pub(crate) fn cause(
     let inputs = crate::ai_script_context::load_script_context(conn, node_id, start, end)?;
     let current = capture(conn, node_id, start, end, &inputs)?;
     let old = signature(&before, &old_inputs, output);
-    let new = signature(&current, &inputs, output);
+    let mut new = signature(&current, &inputs, output);
+    // Left out for size and not new to this scene.
+    new.retain(|(id, _)| {
+        !before.segment_ids.contains(id) || old.iter().any(|(supplied, _)| supplied == id)
+    });
     if before.node_id == current.node_id && old == new {
         return Ok(None);
     }

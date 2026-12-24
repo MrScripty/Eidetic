@@ -37,6 +37,8 @@ class ChildProvider(bible.BibleFactProvider):
             return
         data = self.rfile.read(size)
         body = json.loads(data)
+        if self.finish_planning(body):
+            return
         if body.get('stream') is True:
             original = self.rfile
             self.rfile = io.BytesIO(data)

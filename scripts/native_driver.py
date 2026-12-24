@@ -227,6 +227,8 @@ class FixtureProvider(BaseHTTPRequestHandler):
     """Explicit localhost HTTP fixture; the application's real provider client consumes SSE."""
     records = []
     records_lock = threading.Lock()
+    planning = []  # Shared by every provider: each planning request and its answer.
+    settles = None  # A (scene, facts) pair for planning to record, or nothing.
 
     def log_message(self, *args):
         pass
@@ -235,7 +237,34 @@ class FixtureProvider(BaseHTTPRequestHandler):
         raise NotImplementedError('Each check states the exact saved text its prompts must contain')
 
     def response_text(self, kind):
-        return PROPOSED_TEXT if kind == 'preview' else 'Eli waits at the station with Mara and the red umbrella.' if kind == 'recap' else GENERATED_TEXT
+        return PROPOSED_TEXT if kind == 'preview' else GENERATED_TEXT
+
+    def finish_planning(self, body):
+        """Answer the planning run before a scene's prose, which is the request with tools.
+
+        The first call may record what the scene settles; the next one finishes.
+        Planning is kept apart from the prose records and takes no accepted slot.
+        """
+        if body.get('stream') is True or 'tools' not in body:
+            return False
+        first = not any(message.get('role') == 'tool' for message in body.get('messages', []))
+        if first and self.settles:
+            name, arguments = 'record_facts', {'scene': self.settles[0], 'facts': self.settles[1]}
+        else:
+            name, arguments = 'finish', {'summary': 'Planned.'}
+        with self.records_lock:
+            self.planning.append({'offered': [tool['function']['name'] for tool in body['tools']],
+                                  'answer': name, 'real_model': False})
+        call = {'id': 'fixture', 'type': 'function',
+                'function': {'name': name, 'arguments': json.dumps(arguments)}}
+        data = json.dumps({'choices': [{'message': {'content': None, 'tool_calls': [call]},
+                                        'finish_reason': 'tool_calls'}]}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        return True
 
     def do_GET(self):
         if self.path != '/v1/models':
@@ -254,12 +283,13 @@ class FixtureProvider(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         body = json.loads(self.rfile.read(size))
+        if self.finish_planning(body):
+            return
         messages = body.get('messages', [])
         system = next((m['content'] for m in messages if m.get('role') == 'system'), '')
         user = next((m['content'] for m in messages if m.get('role') == 'user'), '')
         preview = 'targeted screenplay update' in system
-        recap = user.startswith('Generate a scene recap for this screenplay beat:')
-        kind = 'preview' if preview else 'recap' if recap else 'generation'
+        kind = 'preview' if preview else 'generation'
         record = {'kind': kind,
                   'contains_exact_expected_context': self.contains_expected_context(user, kind),
                   'stream': body.get('stream') is True,
@@ -269,7 +299,7 @@ class FixtureProvider(BaseHTTPRequestHandler):
         with self.records_lock:
             accepted = [r for r in self.records if r.get('accepted') is True]
             record['accepted'] = (not any(r['kind'] == kind for r in accepted)
-                                  and len(accepted) < 3 and record['stream']
+                                  and len(accepted) < 2 and record['stream']
                                   and record['contains_exact_expected_context'])
             self.records.append(record)
         if not record['accepted']:
@@ -291,6 +321,14 @@ def require_accepted_preview(records):
     latest = records[-1] if records else None
     if not latest or latest['kind'] != 'preview' or latest.get('accepted') is not True:
         raise RuntimeError('Preview did not reach the production HTTP provider client')
+
+
+def require_planned_scene():
+    """A scene can be written without a plan, so a skipped or failed one must not pass unseen."""
+    calls = FixtureProvider.planning
+    if not calls or calls[-1]['answer'] != 'finish' or not all(
+            {'record_facts', 'finish'} <= set(call['offered']) for call in calls):
+        raise RuntimeError('The scene was not planned to the end before its prose')
 
 
 def query(database, sql, parameters=()):
@@ -776,7 +814,7 @@ def native_run(label, name, fixture, provider, **facts):
         run.stop()
         server.shutdown()
         server.server_close()
-        run.evidence.update(provider_calls=provider.records,
+        run.evidence.update(provider_calls=provider.records, planning_calls=provider.planning,
             typed_text_observations=TYPED_TEXT_OBSERVATIONS,
             accessibility_retired_object_polls=ACCESSIBILITY_RETIREMENTS)
         raw = raw_log.read_text(errors='replace') if raw_log.exists() else 'No app launch log.'

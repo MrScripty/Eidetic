@@ -65,7 +65,7 @@ class ChildProviderTests(unittest.TestCase):
         self.assertTrue(all(record['real_model'] is False for record in driver.ChildProvider.records))
 
     def test_prior_bible_stream_fixture_is_preserved(self):
-        context = shown(driver.ui.MANUAL) + '\nprofile.tagline: ' + driver.bible.RED
+        context = shown(driver.ui.MANUAL) + '\nMara, tagline: ' + driver.bible.RED
         status, data = self.request(context, stream=True)
         self.assertEqual(status, 200)
         self.assertIn('data: [DONE]', data)

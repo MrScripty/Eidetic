@@ -10,8 +10,8 @@ Runs a model with tools until it finishes, runs out of budget or is stopped.
 | `conversation.rs` | The messages, written for native tool calls or plain JSON. |
 | `reading.rs` | Finding tool calls in a reply, including ones the server missed. |
 | `trace.rs` | What was sent, received and spent, saved in the project. |
-| `service.rs` | An agent on one scene of the open project, starting from its brief. |
-| `tests.rs` | Scripted model servers over real HTTP, and one whole scene task. |
+| `service.rs` | Asking what one scene or beat settles, starting from its brief. |
+| `tests.rs` | Scripted model servers over real HTTP, and one whole planning run. |
 
 ## Problem
 Small local models send empty or broken arguments, answer in prose and repeat
@@ -58,15 +58,16 @@ object per reply.
 
 ## Usage Examples
 ```rust
-let (stop, cancel) = tokio::sync::watch::channel(false);
-let result = run_scene_task(&state, task, cancel).await?;
+let planning = plan_scene(&config, &project, beat, Some(what_the_beat_is)).await?;
 ```
 
 ## API Consumer Contract
-- `run_scene_task` returns an outcome for every ending, including a spent budget.
-  An error means the run could not start.
-- `given` lists the facts the model was shown. Save it as the scene's receipt
-  together with the scene's text.
-- Send `true` on the channel to stop. Dropping the sender does not stop the run.
+- `plan_scene` returns an outcome for every ending, including a spent budget. An
+  error means the run could not start. Either way the scene can still be written.
+- It stores its trace and nothing else. Save `planned` with the scene's text.
+- `given` lists the facts the model was shown, as they stood. A change to one of
+  them makes the plan stale.
+- Drop the future to stop a planning run. `run` itself also takes a channel, and
+  sending `true` on it stops the run.
 - The trace keeps prompts and replies, which hold the writer's text. Turns are
   kept for the latest 50 runs. API keys are never saved.

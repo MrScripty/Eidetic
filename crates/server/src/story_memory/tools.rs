@@ -1,6 +1,6 @@
 //! The tools a model sees, over one project file. Arguments are read leniently
 //! and every refusal says what to send instead.
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +10,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::facts;
+use super::plan::{self, Decided, PlannedScene};
 use super::read::{Answer, Memory, ReadError, wrong};
 use super::record::{FactOutcome, ReadClock, record_facts};
 use super::render::{fact_line, statement};
@@ -194,8 +196,21 @@ pub struct StoryTools {
     run_id: String,
     calls: u32,
     clock: ReadClock,
-    given: BTreeSet<u32>,
+    given: BTreeMap<u32, ChangeEventId>,
+    planning: Option<Planning>,
 }
+
+/// Facts are held here and not stored: a plan becomes true only with its scene.
+struct Planning {
+    /// The scene or beat being written.
+    node: NodeId,
+    /// The scene it is in.
+    scene: u32,
+    drafts: Vec<StoryFactDraft>,
+}
+
+/// Most facts one scene's plan may hold.
+const PLAN_FACTS: usize = 12;
 
 impl StoryTools {
     /// `run_id` marks this agent's writes. Without a writing tool the project
@@ -246,8 +261,83 @@ impl StoryTools {
             run_id: run_id.into(),
             calls: 0,
             clock,
-            given: BTreeSet::new(),
+            given: BTreeMap::new(),
+            planning: None,
         })
+    }
+
+    /// The planner's tools for one scene or beat. `record_facts` checks a fact and
+    /// remembers it for the rest of this run, and stores nothing.
+    pub(crate) fn plan(
+        path: &Path,
+        node: NodeId,
+        run_id: impl Into<String>,
+    ) -> Result<Self, String> {
+        let mut tools = Self::open(path, StoryTool::PLANNERS, run_id)?;
+        let internal = |error: HistoryStoreError| format!("The project could not be read: {error}");
+        super::create_schema(&tools.conn).map_err(internal)?;
+        let scene = Memory::load(&tools.conn)
+            .map_err(ReadError::Store)
+            .and_then(|memory| Ok(memory.scene_of_node(&node.0.to_string())?.map(|s| s.number)))
+            .map_err(|error| format!("The scene could not be read: {error:?}"))?
+            .ok_or("Only a scene or a beat in one can be planned.")?;
+        tools.planning = Some(Planning {
+            node,
+            scene,
+            drafts: Vec::new(),
+        });
+        Ok(tools)
+    }
+
+    /// The brief as planning sees it: without what only the draft being replaced
+    /// said, which is returned apart.
+    pub(crate) fn planning_brief(&mut self) -> Result<(String, Vec<String>), String> {
+        let Some(planning) = &self.planning else {
+            return Err("these tools are not planning".into());
+        };
+        let scene = format!("S{}", planning.scene);
+        let replaced = facts::stated_by(&self.conn, &planning.node.0.to_string())
+            .map_err(|error| error.to_string())?
+            .iter()
+            .filter(|fact| fact.status == StoryFactStatus::Current)
+            .map(fact_line)
+            .collect();
+        match self.try_call(StoryTool::SceneBrief.name(), &json!({"scene": scene})) {
+            Ok((text, _)) => Ok((text, replaced)),
+            Err(ReadError::Caller(text)) => Err(text),
+            Err(ReadError::Store(error)) => Err(error.to_string()),
+        }
+    }
+
+    /// What was planned, and the stored facts shown as true on the way.
+    pub(crate) fn into_plan(
+        mut self,
+        complete: bool,
+    ) -> Result<(PlannedScene, Vec<StoryFactStamp>), String> {
+        let Some(planning) = self.planning.take() else {
+            return Err("these tools are not planning".into());
+        };
+        let planned = plan::rehearse(
+            &mut self.conn,
+            planning.node,
+            &self.run_id,
+            &planning.drafts,
+            |_, decided| {
+                Ok(plan::planned_scene(
+                    &self.run_id,
+                    &planning.drafts,
+                    decided,
+                    complete,
+                ))
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        let given = self
+            .given
+            .into_iter()
+            .map(|(fact, event_id)| StoryFactStamp { fact, event_id })
+            .collect();
+        Ok((planned, given))
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
@@ -256,7 +346,7 @@ impl StoryTools {
 
     /// Facts shown as true so far, for the receipt of a scene written from them.
     pub fn given(&self) -> Vec<u32> {
-        self.given.iter().copied().collect()
+        self.given.keys().copied().collect()
     }
 
     pub fn call(&mut self, name: &str, arguments: &Value) -> ToolReply {
@@ -304,36 +394,46 @@ impl StoryTools {
         if tool == StoryTool::RecordFacts {
             return self.record(&args);
         }
-        let tx = self.conn.unchecked_transaction()?;
-        let now = ReadClock::now(&tx)?;
-        let memory = Memory::load(&tx)?;
-        let answer = match tool {
-            StoryTool::SceneBrief => memory.scene_brief(&args.text("scene")?)?,
-            StoryTool::LookUp => {
-                let about = args.names("about")?;
-                let kind = args
-                    .optional("kind")?
-                    .map(|kind| parse_kind(&kind))
-                    .transpose()?;
-                memory.look_up(&about, &args.text("scene")?, kind)?
-            }
-            StoryTool::FindInScript => memory.find_in_script(
-                &args.text("words")?,
-                &args.text("scene")?,
-                args.flag("include_later")?,
+        let now = ReadClock::now(&self.conn)?;
+        // Facts of this plan get numbers here that nothing outside it may keep.
+        let stored: u32 = match self.planning {
+            None => u32::MAX,
+            Some(_) => self.conn.query_row(
+                "SELECT COALESCE(MAX(number), 0) FROM story_facts",
+                [],
+                |row| row.get(0),
             )?,
-            StoryTool::ReadScene => {
-                memory.read_scene(&args.text("scene")?, args.number("from_line")?.unwrap_or(1))?
-            }
-            StoryTool::ScenesAffected => memory.scenes_affected(&args.text("fact")?)?,
-            StoryTool::RecordFacts => Answer::default(),
         };
-        drop(memory);
-        tx.finish()?;
+        let answer = match &self.planning {
+            None => {
+                let tx = self.conn.unchecked_transaction()?;
+                let answer = read(tool, &args, &Memory::load(&tx)?);
+                tx.finish()?;
+                answer
+            }
+            Some(planning) => {
+                let mut answer = wrong("The story could not be read.");
+                plan::rehearse(
+                    &mut self.conn,
+                    planning.node,
+                    &self.run_id,
+                    &planning.drafts,
+                    |tx, _| {
+                        answer = read(tool, &args, &Memory::load(tx)?);
+                        Ok(())
+                    },
+                )?;
+                answer
+            }
+        }?;
         for entry in answer.entries {
             self.clock.by_entry.insert(entry, now);
         }
-        self.given.extend(answer.given);
+        for number in answer.given.into_iter().filter(|number| *number <= stored) {
+            if let Some(fact) = facts::by_number(&self.conn, number)? {
+                self.given.insert(number, fact.event_id);
+            }
+        }
         Ok((answer.text + &args.ignored(), false))
     }
 
@@ -353,6 +453,12 @@ impl StoryTools {
             let memory = Memory::load(&tx)?;
             let scene = args.text("scene")?;
             let scene = memory.scene(&scene)?.number;
+            if let Some(planning) = self.planning.as_ref().filter(|p| p.scene != scene) {
+                return wrong(format!(
+                    "You are planning S{0}. Send scene as \"S{0}\", and only what S{0} settles.",
+                    planning.scene
+                ));
+            }
             for fact in &given {
                 match draft(&memory, scene, fact) {
                     Ok(draft) => {
@@ -367,7 +473,37 @@ impl StoryTools {
             }
         }
         let mut changed = false;
-        if !drafts.is_empty() {
+        if let (Some(planning), false) = (&mut self.planning, drafts.is_empty()) {
+            if planning.drafts.len() + drafts.len() > PLAN_FACTS {
+                return wrong(format!(
+                    "A scene's plan holds at most {PLAN_FACTS} facts and you have {}. Send only what later scenes most need.",
+                    planning.drafts.len()
+                ));
+            }
+            let before = planning.drafts.len();
+            let mut all = planning.drafts.clone();
+            all.extend(drafts);
+            let outcomes = plan::rehearse(
+                &mut self.conn,
+                planning.node,
+                &self.run_id,
+                &all,
+                |_, Decided { outcomes, .. }| Ok(outcomes.clone()),
+            )?;
+            let mut place = 0;
+            planning.drafts = all
+                .into_iter()
+                .filter(|_| {
+                    place += 1;
+                    !matches!(outcomes[place - 1], FactOutcome::Refused { .. })
+                })
+                .collect();
+            changed = planning.drafts.len() > before;
+            let mut said = outcomes[before..].iter().map(describe_planned);
+            for result in results.iter_mut().filter(|result| result.is_none()) {
+                *result = said.next();
+            }
+        } else if !drafts.is_empty() {
             let count = drafts.len();
             let command = CommandEnvelope {
                 id: call_id(&self.run_id, self.calls),
@@ -416,6 +552,44 @@ impl StoryTools {
     }
 }
 
+fn read(tool: StoryTool, args: &Args, memory: &Memory<'_>) -> Result<Answer, ReadError> {
+    match tool {
+        StoryTool::SceneBrief => memory.scene_brief(&args.text("scene")?),
+        StoryTool::LookUp => {
+            let about = args.names("about")?;
+            let kind = args
+                .optional("kind")?
+                .map(|kind| parse_kind(&kind))
+                .transpose()?;
+            memory.look_up(&about, &args.text("scene")?, kind)
+        }
+        StoryTool::FindInScript => memory.find_in_script(
+            &args.text("words")?,
+            &args.text("scene")?,
+            args.flag("include_later")?,
+        ),
+        StoryTool::ReadScene => {
+            memory.read_scene(&args.text("scene")?, args.number("from_line")?.unwrap_or(1))
+        }
+        StoryTool::ScenesAffected => memory.scenes_affected(&args.text("fact")?),
+        StoryTool::RecordFacts => Ok(Answer::default()),
+    }
+}
+
+/// The same words without a fact handle, which would mean nothing afterwards.
+fn describe_planned(outcome: &FactOutcome) -> String {
+    match outcome {
+        FactOutcome::Saved { fact, replaces, .. } => {
+            let instead = replaces
+                .as_ref()
+                .map(|old| format!(", in place of {}", fact_line(old)))
+                .unwrap_or_default();
+            format!("planned. {}{instead}", statement(fact))
+        }
+        other => describe(other),
+    }
+}
+
 fn describe(outcome: &FactOutcome) -> String {
     match outcome {
         FactOutcome::Saved {
@@ -441,6 +615,13 @@ fn describe(outcome: &FactOutcome) -> String {
         }
         FactOutcome::AlreadyKnown { fact } => {
             format!("already known, nothing to do. {}", fact_line(fact))
+        }
+        FactOutcome::AskedWriter { fact, against } if fact.status == StoryFactStatus::Retired => {
+            format!(
+                "not used. The writer already turned down \"{}\"; keep to theirs: {}",
+                statement(fact),
+                fact_line(against)
+            )
         }
         FactOutcome::AskedWriter { fact, against } => format!(
             "not used. It disagrees with the writer's {}. The writer will be asked about \"{}\"; until then keep to theirs",

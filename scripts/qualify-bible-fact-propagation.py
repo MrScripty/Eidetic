@@ -22,10 +22,8 @@ class BibleFactProvider(ui.FixtureProvider):
     records_lock = threading.Lock()
 
     def contains_expected_context(self, user, kind):
-        if kind == 'recap':
-            return ui.GENERATED_TEXT in user
-        fact = BLUE if kind == 'preview' else RED
-        return (f'profile.tagline: {fact}' in user and ui.contains_scene(user, ui.MANUAL)
+        fact = f'profile.tagline: {BLUE}' if kind == 'preview' else f'Mara, tagline: {RED}'
+        return (fact in user and ui.contains_scene(user, ui.MANUAL)
                 and (kind != 'preview' or ui.GENERATED_TEXT in user))
 
 
@@ -99,6 +97,7 @@ def propagate(run):
     ui.select_clip(application, window, run.fixture['b']['name'])
     ui.generate_scene(application, window)
     b = ui.wait_saved('generated canon', database, b_id, [('action', ui.GENERATED_TEXT)])[0]
+    ui.require_planned_scene()
     dependencies = ui.query(database, "SELECT d.id,r.target_revision_event_id FROM semantic_dependencies d JOIN semantic_dependency_revisions r ON r.dependency_id=d.id WHERE d.target_field_id='qualification.mara.tagline'")
     if len(dependencies) != 1 or dependencies[0][1] != original_fact[1]:
         raise RuntimeError('Generation did not persist consumed Bible revision')

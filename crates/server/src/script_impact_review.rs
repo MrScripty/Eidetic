@@ -393,6 +393,7 @@ pub(crate) fn accept_bound_proposal(
     };
     script_document_command::validate_locked_spans(Some(&document), &write)?;
     let generated = GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: binding.arc_description_applicability_current.clone(),
         timeline_title_inputs: binding.timeline_title_current.clone(),

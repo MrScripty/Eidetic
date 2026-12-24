@@ -226,6 +226,59 @@ pub struct RecordSceneReceiptCommand {
     pub given: Vec<u32>,
 }
 
+/// A fact as it stood when it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoryFactStamp {
+    pub fact: u32,
+    pub event_id: ChangeEventId,
+}
+
+/// What a scene is written on the strength of. A late answer is refused when
+/// any of it has changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoryReliance {
+    /// Everyone and everything in the scene.
+    pub entries: Vec<BibleGraphNodeId>,
+    /// Every fact about them that holds as the scene begins or starts in it.
+    pub about_entries: Vec<StoryFactStamp>,
+    /// Other facts the model looked up while planning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looked_up: Vec<StoryFactStamp>,
+}
+
+/// Facts the AI said its scene would settle, checked but not yet stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenePlan {
+    pub run_id: String,
+    /// True once the scene is saved.
+    pub facts: Vec<StoryFactDraft>,
+    /// Disagree with the writer, so the scene was told not to use them.
+    pub questions: Vec<StoryFactDraft>,
+    /// Facts only the draft being replaced stated, and this plan does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retires: Vec<u32>,
+}
+
+/// The story memory side of a generated scene, saved in the same change as its
+/// text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SceneMemoryInput {
+    /// The scene, or the scene the beat is in.
+    pub scene: NodeId,
+    /// The brief exactly as the model saw it.
+    pub brief: String,
+    /// Facts it was shown as true.
+    pub given: Vec<u32>,
+    pub reliance: StoryReliance,
+    /// Absent when no plan was made. Then nothing is recorded or retired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ScenePlan>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

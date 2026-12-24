@@ -52,6 +52,14 @@ pub(crate) fn apply_generated_script_block(
         return Ok((outcome, projection));
     }
     let generation = &command.payload;
+    if generation.story.is_some() {
+        crate::story_memory::create_schema(conn)?;
+        if generation.target_binding.is_none() {
+            return Err(ScriptDocumentCommandError::InvalidCommand(
+                "a scene's facts need the scene they were written for".into(),
+            ));
+        }
+    }
     let write = match &generation.gap_texts {
         Some(gap_texts) => SceneWrite::around_writer_text(conn, command.id, generation, gap_texts)?,
         None => SceneWrite::whole_block(conn, &generation.block)?,
@@ -359,6 +367,15 @@ fn apply_scene_write<T: serde::Serialize>(
                         target.node_id,
                         eidetic_core::timeline::node::ContentStatus::HasContent,
                     )?;
+                    if let Some(story) = &generation.story {
+                        crate::story_memory::plan::save_in_transaction(
+                            tx,
+                            target.node_id,
+                            story,
+                            &event,
+                            revisions.len(),
+                        )?;
+                    }
                 }
             }
             Ok(())

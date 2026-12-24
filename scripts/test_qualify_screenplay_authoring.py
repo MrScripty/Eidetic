@@ -58,15 +58,13 @@ class FixtureProviderTests(unittest.TestCase):
 
     def post(self, kind, context=None, stream=True):
         """Send production-shaped prompts to the actual HTTP fixture handler."""
-        expected = {'generation': shown(driver.ui.MANUAL), 'recap': driver.ui.GENERATED_TEXT,
-                    'preview': shown(driver.EDITED)}
+        expected = {'generation': shown(driver.ui.MANUAL), 'preview': shown(driver.EDITED)}
         if context is None:
             context = expected[kind]
         system = 'Make a targeted screenplay update.' if kind == 'preview' else 'Write a scene.'
-        prefix = 'Generate a scene recap for this screenplay beat:\n' if kind == 'recap' else ''
         body = {'stream': stream, 'messages': [
             {'role': 'system', 'content': system},
-            {'role': 'user', 'content': prefix + context},
+            {'role': 'user', 'content': context},
         ]}
         connection = HTTPConnection(*self.server.server_address, timeout=5)
         try:
@@ -79,7 +77,6 @@ class FixtureProviderTests(unittest.TestCase):
 
     def test_happy_path_streams_exact_fixture_text_and_records_acceptance(self):
         expected = {'generation': driver.ui.GENERATED_TEXT,
-                    'recap': 'Eli waits at the station with Mara and the red umbrella.',
                     'preview': driver.ui.PROPOSED_TEXT}
         for kind, text in expected.items():
             with self.subTest(kind=kind):
@@ -97,16 +94,16 @@ class FixtureProviderTests(unittest.TestCase):
                 })
         driver.ui.require_accepted_preview(driver.AuthoringProvider.records)
 
-    def test_rejected_context_does_not_consume_kind_or_three_acceptance_limit(self):
-        for kind in ('generation', 'recap', 'preview'):
+    def test_rejected_context_does_not_consume_kind_or_two_acceptance_limit(self):
+        for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind, context='Incorrect context')[0], 422)
                 self.assertEqual(self.post(kind)[0], 200)
         records = driver.AuthoringProvider.records
-        self.assertEqual(len(records), 6)
-        self.assertEqual([r['accepted'] for r in records], [False, True] * 3)
+        self.assertEqual(len(records), 4)
+        self.assertEqual([r['accepted'] for r in records], [False, True] * 2)
         self.assertEqual([r['contains_exact_expected_context'] for r in records],
-                         [False, True] * 3)
+                         [False, True] * 2)
         driver.ui.require_accepted_preview(records)
 
     def test_non_streaming_requests_are_rejected_without_poisoning_valid_retry(self):
@@ -120,13 +117,38 @@ class FixtureProviderTests(unittest.TestCase):
         self.assertEqual(len(driver.AuthoringProvider.records), 5)
         self.assertIs(driver.AuthoringProvider.records[-1]['accepted'], True)
 
+    def test_planning_is_answered_apart_from_the_prose_records(self):
+        provider = driver.AuthoringProvider
+        provider.planning.clear()
+        tools = [{'function': {'name': name}} for name in ('look_up', 'record_facts', 'finish')]
+        def plan(messages):
+            connection = HTTPConnection(*self.server.server_address, timeout=5)
+            connection.request('POST', '/v1/chat/completions',
+                               json.dumps({'stream': False, 'tools': tools, 'messages': messages}),
+                               {'Content-Type': 'application/json'})
+            reply = json.loads(connection.getresponse().read())
+            connection.close()
+            return reply['choices'][0]['message']['tool_calls'][0]['function']
+        with self.assertRaisesRegex(RuntimeError, 'not planned to the end'):
+            driver.ui.require_planned_scene()
+        with patch.object(provider, 'settles', ('S2', [{'about': 'Mara'}])):
+            first = plan([{'role': 'user', 'content': 'Plan'}])
+            self.assertEqual((first['name'], json.loads(first['arguments'])),
+                             ('record_facts', {'scene': 'S2', 'facts': [{'about': 'Mara'}]}))
+            with self.assertRaisesRegex(RuntimeError, 'not planned to the end'):
+                driver.ui.require_planned_scene()
+            self.assertEqual(plan([{'role': 'tool', 'content': 'Saved'}])['name'], 'finish')
+        driver.ui.require_planned_scene()
+        self.assertEqual(plan([{'role': 'user', 'content': 'Plan'}])['name'], 'finish')
+        self.assertEqual(provider.records, [])
+
     def test_accepted_kind_duplicates_stay_rejected_and_preserved(self):
-        for kind in ('generation', 'recap', 'preview'):
+        for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind)[0], 200)
                 self.assertEqual(self.post(kind)[0], 422)
         records = driver.AuthoringProvider.records
-        self.assertEqual([r['accepted'] for r in records], [True, False] * 3)
+        self.assertEqual([r['accepted'] for r in records], [True, False] * 2)
         self.assertTrue(all(r['contains_exact_expected_context'] for r in records))
         with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):
             driver.ui.require_accepted_preview(records)
@@ -144,7 +166,7 @@ class FixtureProviderTests(unittest.TestCase):
                            [{'kind': 'preview', 'accepted': 1}],
                            [{'kind': 'generation', 'accepted': True}],
                            [{'kind': 'preview', 'accepted': True},
-                            {'kind': 'recap', 'accepted': True}])
+                            {'kind': 'generation', 'accepted': True}])
         for records in invalid_records:
             with self.subTest(records=records):
                 with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):

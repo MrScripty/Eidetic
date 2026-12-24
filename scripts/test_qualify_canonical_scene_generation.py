@@ -25,8 +25,8 @@ def row(id, text):
 
 
 def user(rows, extra=''):
-    return (driver.NOTES + "profile.tagline: Mara's umbrella is blue.\n" + extra
-            + driver.serialized_blocks(rows) + 'Instructions.\n' + driver.SCENE)
+    return (driver.NOTES + "Mara, tagline: Mara's umbrella is blue.\n" + extra + '\n'
+            + driver.shown_script(rows) + '\n' + driver.SCENE)
 
 
 class CanonicalProviderTests(unittest.TestCase):
@@ -34,11 +34,21 @@ class CanonicalProviderTests(unittest.TestCase):
         expected = [row('C', 'Another scene.\n'), row('A', driver.A)]
         self.assertTrue(driver.exact_context(user(expected), expected))
         for bad in [user(expected[::-1]), user(expected + [expected[0]]), user(expected + [row('old', driver.OUTPUT)]),
-                    user(expected, driver.OUTPUT), user(expected, driver.ANCHOR), user(expected).replace('block.A', 'block.stale'),
-                    user(expected).replace('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000009'),
+                    user(expected, driver.OUTPUT), user(expected, driver.ANCHOR),
                     user(expected).replace(driver.ANCHOR, driver.ANCHOR.rstrip()), user(expected + [row('B', driver.ANCHOR)]), user(expected).replace(driver.NOTES, 'Old scene notes\n')]:
             with self.subTest(bad=bad[:100]):
                 self.assertFalse(driver.exact_context(bad, expected))
+
+    def test_consumed_rows_keep_identity_revisions_and_kind(self):
+        expected = [row('A', driver.A)]
+        names = ('document_id', 'segment_id', 'block_id', 'revision_event_id',
+                 'segment_revision_event_id', 'start_ms', 'end_ms', 'block_kind', 'text')
+        shown = dict(zip(names, expected[0]))
+        self.assertEqual(driver.consumed_rows({'script_inputs': [shown]}), expected)
+        for name in names:
+            with self.subTest(name=name):
+                changed = {'script_inputs': [{**shown, name: 'stale'}]}
+                self.assertNotEqual(driver.consumed_rows(changed), expected)
 
     def test_http_admission_keeps_invalid_requests_out_of_slots_and_pauses_second_generation(self):
         provider = driver.CanonicalProvider
@@ -57,11 +67,12 @@ class CanonicalProviderTests(unittest.TestCase):
             for bad in [user(second), user(first + [row('old', driver.OUTPUT)]), user(first, driver.OUTPUT)]:
                 self.assertEqual(send(bad)[0], 422)
             self.assertEqual(send(user(first), stream=False)[0], 422)
-            self.assertEqual(send(user(first))[0], 200)
-            recap = f'Generate a scene recap for this screenplay beat:\n{driver.OUTPUT}\n\n{driver.ANCHOR.rstrip()}\n'
-            self.assertEqual(send(recap.replace(driver.OUTPUT, driver.HUMAN))[0], 422)
-            self.assertEqual(send(recap)[0], 200)
-            self.assertEqual(send(recap)[0], 422)
+            # What planning settled must reach the prose, and only the scene that settled it.
+            provider.settles = ('S1', [])
+            self.assertEqual(send(user(first))[0], 422)
+            self.assertEqual(send(user(first, driver.SETTLED))[0], 200)
+            self.assertEqual(send(user(second, driver.SETTLED))[0], 422)
+            provider.settles = None
             self.assertEqual(send(user(second[::-1]))[0], 422)
             received = []
             pending = threading.Thread(target=lambda: received.append(send(user(second)))); pending.start()
@@ -70,7 +81,7 @@ class CanonicalProviderTests(unittest.TestCase):
             self.assertEqual(received[0][0], 200)
             self.assertIn(driver.DELAYED.rstrip(), received[0][1])
             self.assertEqual(send(user(second))[0], 422)
-            self.assertEqual([record['phase'] for record in provider.records if record['accepted']], ['generation1', 'recap', 'generation2'])
+            self.assertEqual([record['phase'] for record in provider.records if record['accepted']], ['generation1', 'generation2'])
             self.assertTrue(all(not record['real_model'] for record in provider.records))
         finally:
             provider.release.set(); server.shutdown(); server.server_close(); thread.join(timeout=2)

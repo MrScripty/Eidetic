@@ -95,8 +95,7 @@ fn review_identical_consumed_title_cannot_create_a_screenplay_review_cause() {
 }
 
 #[tokio::test]
-async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_refuse_or_flag_generation()
- {
+async fn a_title_the_prompt_does_not_show_has_no_receipt_and_cannot_refuse_or_flag_generation() {
     use eidetic_core::timeline::{
         node::{StoryLevel, StoryNode},
         timing::TimeRange,
@@ -115,17 +114,16 @@ async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_ref
             })
             .unwrap()
             .id;
-        let mut recap = StoryNode::new_child(
-            "  Recap-only title — 雨.  ",
+        let mut unshown = StoryNode::new_child(
+            "  Unshown title — 雨.  ",
             StoryLevel::Beat,
             TimeRange::new(1100, 1200).unwrap(),
             preceding,
         );
-        recap.content.scene_recap =
-            Some("Synthetic legacy recap that canonical screenplay replaces.".into());
-        let recap_id = recap.id;
-        let recap_name = recap.name.clone();
-        project.timeline.add_node(recap).unwrap();
+        unshown.content.scene_recap = Some("A recap an older version stored.".into());
+        let unshown_id = unshown.id;
+        let unshown_name = unshown.name.clone();
+        project.timeline.add_node(unshown).unwrap();
         let path = std::env::temp_dir().join(format!(
             "eidetic-title-final-prompt-{}.db",
             uuid::Uuid::new_v4()
@@ -156,18 +154,6 @@ async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_ref
         drop(conn);
         let mut request =
             eidetic_core::ai::prompt::build_generate_request(&project, target).unwrap();
-        assert!(
-            request
-                .surrounding_context
-                .preceding_recaps
-                .iter()
-                .any(|r| r.node_id == Some(recap_id))
-        );
-        assert!(
-            crate::prompt_format::build_chat_prompt(&request)
-                .user
-                .contains(&recap_name)
-        );
         crate::ai_service::attach_ai_generation_context(&mut request, path.clone(), target)
             .await
             .unwrap();
@@ -184,13 +170,12 @@ async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_ref
         );
         println!(
             "TITLE_PROMPT_RECEIPT {}",
-            serde_json::json!({"late_recap_rename":late_rename,"final_user_prompt":prompt.user,"timeline_title_inputs":inputs,"script_inputs":request.script_context,"omitted_recap_node":recap_id,"omitted_recap_name":recap_name,"synthetic_saved_output":true,"real_model_execution":false})
+            serde_json::json!({"late_rename":late_rename,"final_user_prompt":prompt.user,"timeline_title_inputs":inputs,"script_inputs":request.script_context,"unshown_node":unshown_id,"unshown_name":unshown_name,"synthetic_saved_output":true,"real_model_execution":false})
         );
-        assert!(request.surrounding_context.preceding_recaps.is_empty());
-        assert!(!prompt.user.contains(&recap_name));
+        assert!(!prompt.user.contains(&unshown_name));
         assert!(
-            !inputs.iter().any(|input| input.node_id == recap_id),
-            "recap title absent from actual final prompt must not become consumed evidence"
+            !inputs.iter().any(|input| input.node_id == unshown_id),
+            "a title absent from actual final prompt must not become consumed evidence"
         );
         assert_eq!(
             inputs
@@ -213,17 +198,17 @@ async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_ref
         generation.payload.bible_node_name_inputs = request.bible_node_name_inputs;
         let mut conn = crate::sqlite::open_write_connection(&path).unwrap();
         if late_rename {
-            rename(&mut conn, &mut project, recap_id, NEW);
+            rename(&mut conn, &mut project, unshown_id, NEW);
         }
         script_document_command::apply_generated_script_block(&mut conn, &generation, 210).unwrap();
         assert!(!impact(&conn, &generation).needs_review);
         let before = materials(&conn);
         if !late_rename {
-            rename(&mut conn, &mut project, recap_id, NEW);
+            rename(&mut conn, &mut project, unshown_id, NEW);
         }
         assert!(
             !impact(&conn, &generation).needs_review,
-            "an omitted recap rename cannot flag saved screenplay"
+            "renaming a title that was not shown cannot flag saved screenplay"
         );
         assert_eq!(materials(&conn), before);
         let recorded = crate::timeline_title_lineage::recorded(
@@ -232,7 +217,7 @@ async fn review_final_prompt_excludes_recap_title_receipts_and_recaps_cannot_ref
         )
         .unwrap()
         .unwrap();
-        assert!(!recorded.iter().any(|input| input.node_id == recap_id));
+        assert!(!recorded.iter().any(|input| input.node_id == unshown_id));
         drop(conn);
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
@@ -318,7 +303,7 @@ fn canonical_prompt_capture_refuses_changed_input_and_never_resolves_names_by_te
 }
 
 #[test]
-fn preceding_recap_title_has_its_actual_source_identity_and_unconsumed_title_is_out_of_scope() {
+fn a_scene_title_named_by_the_brief_is_a_dependency_and_an_unshown_one_is_not() {
     use eidetic_core::timeline::{
         node::{StoryLevel, StoryNode},
         timing::TimeRange,
@@ -336,51 +321,43 @@ fn preceding_recap_title_has_its_actual_source_identity_and_unconsumed_title_is_
         })
         .unwrap()
         .id;
-    let mut recap = StoryNode::new_child(
-        "Recap-only 雨",
+    let shown = StoryNode::new_child(
+        "Named in the brief 雨",
         StoryLevel::Beat,
         TimeRange::new(1100, 1200).unwrap(),
         preceding,
     );
-    recap.content.scene_recap = Some("Synthetic canonical recap".into());
-    let recap_id = recap.id;
-    let mut unrelated = recap.clone();
+    let shown_id = shown.id;
+    let mut unrelated = shown.clone();
     unrelated.id = NodeId::new();
     unrelated.name = "Unconsumed".into();
-    unrelated.content.scene_recap = None;
     let unrelated_id = unrelated.id;
-    project.timeline.add_node(recap).unwrap();
+    project.timeline.add_node(shown).unwrap();
     project.timeline.add_node(unrelated).unwrap();
     let tx = conn.transaction().unwrap();
     timeline_node_store::upsert_nodes_in_transaction(&tx, &project.timeline.nodes).unwrap();
     tx.commit().unwrap();
-    let prompt = eidetic_core::ai::prompt::build_generate_request(&project, target).unwrap();
-    assert!(
-        prompt
-            .surrounding_context
-            .preceding_recaps
-            .iter()
-            .any(|entry| entry.node_id == Some(recap_id))
-    );
+    let mut prompt = eidetic_core::ai::prompt::build_generate_request(&project, target).unwrap();
+    prompt.story_brief = Some(eidetic_core::ai::backend::StoryBrief {
+        scene: target,
+        opening: String::new(),
+        sections: Vec::new(),
+        scene_titles: vec![(shown_id, "Named in the brief 雨".into())],
+        reliance: StoryReliance::default(),
+    });
     let supplied = supplied_titles(&prompt).unwrap();
-    assert!(supplied.iter().any(|(id, _)| *id == recap_id));
+    assert!(supplied.iter().any(|(id, _)| *id == shown_id));
     assert!(!supplied.iter().any(|(id, _)| *id == unrelated_id));
     generation.payload.timeline_title_inputs = Some(capture_generation(&conn, &supplied).unwrap());
     script_document_command::apply_generated_script_block(&mut conn, &generation, 210).unwrap();
     rename(&mut conn, &mut project, unrelated_id, "Unrelated edit");
     assert!(!impact(&conn, &generation).needs_review);
-    rename(&mut conn, &mut project, recap_id, NEW);
+    rename(&mut conn, &mut project, shown_id, NEW);
     let changed = impact(&conn, &generation);
     assert_eq!(changed.causes.len(), 1);
     assert_eq!(
         changed.causes[0].input,
-        SemanticDependencyEndpoint::TimelineNode { node_id: recap_id }
-    );
-    let mut legacy = prompt.clone();
-    legacy.surrounding_context.preceding_recaps[0].node_id = None;
-    assert!(
-        supplied_titles(&legacy).is_err(),
-        "cannot guess recap source by its title"
+        SemanticDependencyEndpoint::TimelineNode { node_id: shown_id }
     );
 }
 

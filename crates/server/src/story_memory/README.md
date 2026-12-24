@@ -12,11 +12,13 @@ the MCP server all read and write it through this module.
 | `names.rs` | Finding bible entries by name, alias, part of a name or near spelling. |
 | `facts.rs` | The rule for what is true as a scene begins, and what comes later. |
 | `record.rs` | Recording, revising, retiring and answering facts. |
+| `plan.rs` | What a generated scene does to facts, saved with its text or rehearsed and undone. |
+| `contradictions.rs` | Questions about the writer's own words, found without a model. |
 | `scenes.rs` | Placing scenes in the story, and the facts each was written from. |
 | `read.rs` | Finding scenes, bible entries and facts, and `look_up`. |
 | `script.rs` | `read_scene` and `find_in_script`. |
 | `affected.rs` | `scenes_affected`. |
-| `brief.rs` | `scene_brief`, within a fixed size. |
+| `brief.rs` | `scene_brief` within a fixed size, and the same facts in sections for a scene's prompt. |
 | `render.rs` | Facts as short plain lines. |
 | `tools.rs` | The tools a model sees, with lenient arguments and errors it can act on. |
 | `service.rs` | The same operations for the open project in the app. |
@@ -47,7 +49,20 @@ listed under their own heading, so a scene neither contradicts nor reveals them.
 An AI fact counts at once, marked as the AI's. One that disagrees with an active
 writer's fact is kept as a question and is not used until the writer accepts it.
 
+A generated scene lists what it will settle first. `plan::rehearse` runs the real
+save in a transaction and rolls it back, so the model is told exactly what saving
+would do, and later calls of that run see the plan. `plan::save_in_transaction`
+then saves facts, statements and the receipt in the change that saves the text.
+
+`story_fact_statements` lists which scenes and beats state each AI fact. Writing
+one of them again retires a fact only if no other states it. If another does, the
+fact moves to the first scene that still says it.
+
 ## Alternatives Rejected
+- Saving planned facts at once and removing them if the scene fails: a crash
+  between the two would leave them true.
+- Retiring everything the old draft said when there is no new plan: a planning
+  failure would then lose facts that still hold.
 - Walking the graph with tools: models lose their place and mix up times.
 - Joining scene order to each fact: SQLite scanned all scenes for every fact, and
   a brief took over half a second at 500 scenes in a debug build.
@@ -63,6 +78,9 @@ writer's fact is kept as a question and is not used until the writer accepts it.
 - No reply or refusal holds a database id.
 - Every write uses the command history, is saved once, and checks for changes
   made since the caller's read.
+- An AI fact the writer accepts or restates is the writer's, and no new draft
+  retires it.
+- A question that is open, or that the writer turned down, is not asked again.
 - Receipts hold the facts a scene was given. What it set is found from the facts.
 
 ## Revisit Triggers
@@ -97,5 +115,3 @@ cargo run -p eidetic-server --bin eidetic-story-mcp -- "My Story.db"
   snapshot. It only reads unless given `--allow-writes`. The app gets no notice
   of outside writes, so its view stays old until it reads the facts again.
 - MCP support is written by hand: five methods did not justify a dependency.
-- Save As copies neither the bible nor these facts, which is how it treated the
-  bible before.

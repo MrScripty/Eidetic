@@ -39,6 +39,8 @@ class RelationshipProvider(bible.BibleFactProvider):
             return
         data = self.rfile.read(size)
         body = json.loads(data)
+        if self.finish_planning(body):
+            return
         user = next((m['content'] for m in body.get('messages', []) if m.get('role') == 'user'), '')
         system = next((m['content'] for m in body.get('messages', []) if m.get('role') == 'system'), '')
         if '"kind":"bible_edge"' not in user:

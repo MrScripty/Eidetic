@@ -58,6 +58,7 @@ fn setup(
     let node = NodeId(uuid::Uuid::parse_str(b.source_node_id.as_ref().unwrap()).unwrap());
     let (_, fields) = arcs::capture(&conn, node, &[]).unwrap();
     let command = GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: Some(capture(&conn, node, &fields).unwrap()),
         arc_inputs: Some(fields),

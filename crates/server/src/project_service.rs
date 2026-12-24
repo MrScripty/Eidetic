@@ -1,7 +1,9 @@
 use serde::Deserialize;
 
 use eidetic_core::Template;
+use eidetic_core::timeline::node::ContentStatus;
 
+use crate::ai_generation_service::{restore_interrupted, stop_generations};
 use crate::backend_error::BackendError;
 use crate::persistence;
 use crate::state::AppState;
@@ -83,6 +85,7 @@ pub(crate) async fn open_new_project(
         .await
         .map_err(|error| BackendError::internal(format!("project setup failed: {error}")))??;
         populate_ydoc_from_project(state, &project).await?;
+        stop_generations(state).await;
         replace_active_project(state, project, save_path);
         state.trigger_save();
         Ok(json)
@@ -155,6 +158,10 @@ pub async fn save_project(
         {
             return Err(BackendError::conflict("Save As destination already exists"));
         }
+        if !same_destination {
+            // They would write to the old file once this one is open.
+            stop_generations(state).await;
+        }
         let (project, source_path, _) = persist_active_project(state)
             .await?
             .ok_or_else(BackendError::no_project)?;
@@ -192,9 +199,19 @@ pub async fn load_project(
     crate::state::complete_project_session_work(state, session, async move {
         let state = &worker;
         persist_active_project(state).await?;
-        let (project, ydoc_state) = persistence::load_project(&path)
+        let (mut project, ydoc_state) = persistence::load_project(&path)
             .await
             .map_err(BackendError::bad_request)?;
+        // Opening the project that is already open reads it before its runs stop.
+        let mut restored = stop_generations(state).await;
+        restored.extend(restore_interrupted(path.clone()).await);
+        for (node_id, status) in restored {
+            if let Ok(node) = project.timeline.node_mut(node_id)
+                && node.content.status == ContentStatus::Generating
+            {
+                node.content.status = status;
+            }
+        }
         let json =
             serde_json::to_value(&project).map_err(|e| BackendError::internal(e.to_string()))?;
 

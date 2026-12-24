@@ -108,8 +108,7 @@ pub(crate) fn attach_script_context(
     blocks: Vec<ScriptContextBlock>,
 ) {
     request.script_context = Some(blocks);
-    // Legacy node text and recaps have no canonical source-version binding.
-    request.surrounding_context = Default::default();
+    // Legacy node text has no canonical source-version binding.
     for sibling in &mut request.siblings {
         sibling.content.content.clear();
     }

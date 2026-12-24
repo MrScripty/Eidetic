@@ -49,6 +49,7 @@ pub(crate) fn fixture() -> (
     script_document_command::apply_generated_script_block(
         &mut conn,
         &CommandEnvelope::new(GenerateScriptBlockCommand {
+            story: None,
             gap_texts: None,
             arc_description_applicability: None,
             timeline_title_inputs: None,

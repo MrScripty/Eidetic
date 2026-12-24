@@ -242,6 +242,8 @@ async fn begin(
     *f.state.ai_config.lock() = AiConfig {
         base_url: provider.url.clone(),
         model: "synthetic-fixture-model".into(),
+        // One request each; planning has its own tests in scene_generation_tests.
+        plan_scenes: false,
         ..AiConfig::default()
     };
     let events = f.state.events_tx.subscribe();
@@ -273,7 +275,7 @@ async fn start(
     (provider.release, provider.worker, events)
 }
 
-/// Generation has fully ended, including the follow-up recap attempt.
+/// Generation has fully ended.
 async fn settled(f: &Fixture) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while f.state.generating.lock().contains(&f.node.0) {
@@ -380,6 +382,17 @@ async fn paused_public_http_generation_retains_original_bible_membership_and_pub
     command_service::set_bible_graph_field(
         &f.state,
         CommandEnvelope::new(field("motivation", None)),
+    )
+    .await
+    .unwrap();
+    // A scene is written from the entries it involves, and its notes name her.
+    command_service::set_timeline_node_notes(
+        &f.state,
+        CommandEnvelope::new(SetTimelineNodeNotesCommand {
+            expected: None,
+            node_id: f.node,
+            notes: format!("{NOTES}. Mara waits."),
+        }),
     )
     .await
     .unwrap();

@@ -5,6 +5,10 @@ export interface AiConfig {
   model: string;
   temperature: number;
   max_tokens: number;
+  /** Tokens the served model can hold, prompt and answer together. */
+  context_tokens?: number;
+  /** List what a scene settles before writing it. */
+  plan_scenes?: boolean;
   base_url: string;
   api_key: string | null;
 }

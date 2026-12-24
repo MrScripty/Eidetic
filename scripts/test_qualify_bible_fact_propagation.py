@@ -44,8 +44,8 @@ class BibleFactProviderTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         thread.start()
         try:
-            for kind, fact, expected in [('generation', driver.RED, driver.ui.GENERATED_TEXT), ('preview', driver.BLUE, driver.ui.PROPOSED_TEXT)]:
-                context = shown(driver.ui.MANUAL) + f'profile.tagline: {fact}' + '\n' + driver.ui.GENERATED_TEXT
+            for kind, fact, expected in [('generation', f'Mara, tagline: {driver.RED}', driver.ui.GENERATED_TEXT), ('preview', f'profile.tagline: {driver.BLUE}', driver.ui.PROPOSED_TEXT)]:
+                context = shown(driver.ui.MANUAL) + fact + '\n' + driver.ui.GENERATED_TEXT
                 for valid in [False, True, True]:
                     body = {'stream': True, 'messages': [
                         {'role': 'system', 'content': 'targeted screenplay update' if kind == 'preview' else 'Generate'},

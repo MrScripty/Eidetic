@@ -17,6 +17,7 @@ pub(crate) fn fixture() -> (
     block.span_provenance = ScriptSpanProvenance::AiGenerated;
     block.text = "Synthetic new canonical scene.\n\n".into();
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        story: None,
         gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,

@@ -1,7 +1,7 @@
 # crates/core/src/ai
 
 ## Purpose
-This directory packages the domain-side AI helpers that turn project state into generation requests, recap windows, and consistency-analysis inputs.
+This directory packages the domain-side AI helpers that turn project state into generation requests and consistency-analysis inputs.
 
 ## Contents
 | File/Folder | Description |
@@ -9,7 +9,7 @@ This directory packages the domain-side AI helpers that turn project state into 
 | `backend.rs` | Shared request/response shapes used by server-side AI backends. |
 | `prompt.rs` | Prompt assembly for generation and child-planning flows. |
 | `consistency.rs` | Diff-friendly consistency analysis helpers. |
-| `helpers.rs` | Shared recap and neighboring-node extraction utilities. |
+| `helpers.rs` | Neighboring-node script extraction for consistency analysis. |
 
 ## Problem
 AI backends need a consistent, domain-aware input shape so prompt behavior stays aligned across local and remote providers.
@@ -115,8 +115,8 @@ No new provider, store or embedding dependency is introduced.
 the backend in one SQLite snapshot with target custody. Domain construction
 leaves this optional receipt unknown; canonical server attachment supplies the
 same arc values to `tagged_arcs` and their field history to the receipt. Name,
-type and nonempty description are prompt inputs. Presentation color and recap
-arc labels are outside this bounded receipt. Child-plan arc binding is separate.
+type and nonempty description are prompt inputs. Presentation color is
+outside this bounded receipt. Child-plan arc binding is separate.
 
 Decision: carry evidence through the existing request/generation command rather
 than rereading arc metadata when output finishes or inventing legacy history.
@@ -139,3 +139,13 @@ ancestor evidence to the existing targeted review. Saved/manual/locked screenpla
 requires explicit acceptance; writer-lock stale/ABA checks preserve drafts and
 refuse changed generation reads. Sibling prose and new ancestor membership are
 separate follow-ups. See `docs/plans/agent-story-workflows/ancestor-notes-review-gap.md`.
+
+## Story memory and format in requests
+
+`GenerateRequest.story_brief` holds what the story has settled for a scene, in
+sections. Each line says whether it may be left out for size (`fixed`), which fact
+it shows, and whether that fact counts as given to the scene. The server fills it
+in. Outlines have none.
+
+`StoryFormat` is the project's own structure name and running time. Prompts
+describe the script with it and never assume a kind of programme.

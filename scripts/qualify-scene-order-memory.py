@@ -21,18 +21,16 @@ class SceneOrderProvider(ui.FixtureProvider):
     records_lock = threading.Lock()
 
     def contains_expected_context(self, user, kind):
-        if kind == 'recap':
-            return GENERATED in user
         expected = ('F', 'E', 'C', 'D') if kind == 'preview' else ('A', 'F', 'C', 'D')
         excluded = 'A' if kind == 'preview' else 'E'
         return (all(f'Exact authored scene {letter}.\n\n' in user for letter in expected)
                 and f'Exact authored scene {excluded}.\n\n' not in user
-                and f'profile.tagline: {FACT}' in user
+                and ('profile.tagline: ' if kind == 'preview' else 'Mara, tagline: ') + FACT in user
                 and (kind != 'preview' or (ui.contains_scene(user, [('action', MANUAL)])
                                            and 'context_changed' in user)))
 
     def response_text(self, kind):
-        return PROPOSED if kind == 'preview' else 'B waits at the station.' if kind == 'recap' else GENERATED
+        return PROPOSED if kind == 'preview' else GENERATED
 
 
 def scene_order(database):
@@ -52,6 +50,7 @@ def review_reorder(run):
     original = {s['id']: ui.blocks(database, s['id']) for s in fixture['scenes']}
     if [row.text for row in original[b_id]] != [GENERATED]:
         raise RuntimeError('Unexpected initial B')
+    ui.require_planned_scene()
 
     checkpoint('replace generated B with exact human text on the page')
     run.open_project()

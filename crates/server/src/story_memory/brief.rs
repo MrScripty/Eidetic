@@ -1,8 +1,10 @@
-//! Everything a writer needs before a scene is written, within a fixed size.
-use std::collections::HashMap;
+//! Everything a writer needs before a scene is written: as one answer of a fixed
+//! size for an agent with tools, and in parts for the prompt that asks for prose.
+use std::collections::{HashMap, HashSet};
 
-use eidetic_core::contracts::{StoryFactKind, StoryFactSource};
-use eidetic_core::timeline::node::NodeContent;
+use eidetic_core::ai::backend::{StoryBrief, StoryBriefLine, StoryBriefSection};
+use eidetic_core::contracts::{BibleGraphNodeId, StoryFactKind, StoryFactSource, StoryReliance};
+use eidetic_core::timeline::node::{NodeContent, NodeId};
 use rusqlite::{OptionalExtension, named_params};
 
 use super::facts::{self, Fact, Select};
@@ -10,9 +12,12 @@ use super::names::Entry;
 use super::order::Scene;
 use super::read::{Answer, Memory, ReadError, later_heading, settled_at};
 use super::render::{clip, fact_line, statement};
+use crate::history_store::HistoryStoreError;
 
 /// Hard limit on a brief, about 1,500 tokens.
 pub(crate) const BRIEF_CHARS: usize = 6_000;
+/// Most entries an agent's brief covers. The prose prompt covers all of them and
+/// leaves size to its own budget.
 const ENTRIES: usize = 12;
 const LATER_FACTS: usize = 5;
 
@@ -70,9 +75,49 @@ impl Section {
     }
 }
 
-impl Memory<'_> {
-    pub fn scene_brief(&self, given: &str) -> Result<Answer, ReadError> {
-        let scene = self.scene(given)?;
+/// One scene as story memory knows it, read once for either form of the brief.
+struct SceneFacts<'m> {
+    /// Notes and text of this scene and the ones either side.
+    contents: HashMap<u32, Vec<NodeContent>>,
+    script: Vec<super::script::ScriptLine>,
+    entries: Vec<&'m Entry>,
+    ids: Vec<String>,
+    starting: Vec<Fact>,
+    /// True as the scene begins, most relevant first.
+    current: Vec<Fact>,
+    /// Beliefs the facts contradict, with the fact that does.
+    wrong: HashMap<u32, u32>,
+    settled: HashSet<String>,
+    later: Vec<Fact>,
+    waiting: Vec<Fact>,
+}
+
+fn of_minds(fact: &Fact) -> bool {
+    fact.holder.is_some() || fact.kind == StoryFactKind::Knows
+}
+
+fn is_wrong(wrong: &HashMap<u32, u32>, fact: &Fact) -> String {
+    wrong
+        .get(&fact.number)
+        .map(|truth| format!(" - wrong, see F{truth}"))
+        .unwrap_or_default()
+}
+
+fn undecided(fact: &Fact) -> String {
+    format!(
+        "{}{}",
+        statement(fact),
+        fact.disputes
+            .map(|other| format!(" - disagrees with F{other}"))
+            .unwrap_or_default()
+    )
+}
+
+const WAITING: &str = "Waiting for the writer to decide, so don't rely on either:";
+const EITHER_SIDE: &str = "Scenes either side, in story order:";
+
+impl<'c> Memory<'c> {
+    fn scene_facts(&self, scene: &Scene, most: usize) -> Result<SceneFacts<'_>, ReadError> {
         let at = self.rank(scene);
         let around = [at.checked_sub(1), Some(at + 1)]
             .into_iter()
@@ -83,39 +128,284 @@ impl Memory<'_> {
             .map(|s| s.number)
             .collect();
         let contents = self.contents(&numbers)?;
-        let empty = Vec::new();
-        let own = contents.get(&scene.number).unwrap_or(&empty);
         let script = self
             .lines(&[scene.number])?
             .remove(&scene.number)
             .unwrap_or_default();
         let starting = facts::starting_in(self.conn, scene.number)?;
-
-        let entries = self.people_and_things(scene, own, &script, &starting)?;
+        let own = contents
+            .get(&scene.number)
+            .map_or(&[][..], |own| own.as_slice());
+        let mut present = self.people_and_things(scene, own, &script, &starting)?;
+        present.truncate(most);
+        let entries = present;
         let ids: Vec<String> = entries.iter().map(|entry| entry.id.clone()).collect();
         let mut current = facts::current(self.conn, &self.order, at, &Select::About(&ids))?;
         let wrong = self.wrong_beliefs(&current, at)?;
         let settled = settled_at(&current);
         self.sort_for(&mut current, &ids);
+        let later = facts::later(self.conn, &self.order, at, &Select::About(&ids))?;
+        let waiting = facts::questions(self.conn)?
+            .into_iter()
+            .filter(|fact| fact.named().any(|named| ids.contains(&named.node_id)))
+            .collect();
+        Ok(SceneFacts {
+            contents,
+            script,
+            entries,
+            ids,
+            starting,
+            current,
+            wrong,
+            settled,
+            later,
+            waiting,
+        })
+    }
 
-        let mut head = format!("{}\n{}\n", scene.label(), self.when(scene, at));
+    /// `Where: ...` and `In this scene: ...`
+    fn present(entries: &[&Entry]) -> String {
         if entries.is_empty() {
-            head.push_str("No bible entry is named in this scene yet, so no facts are listed.\n");
-        } else {
-            let names = |place: bool| {
-                entries
+            return "No bible entry is named in this scene yet, so no facts are listed.\n".into();
+        }
+        let names = |place: bool| {
+            entries
+                .iter()
+                .filter(|entry| (entry.schema == "location") == place)
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        [("Where", names(true)), ("In this scene", names(false))]
+            .into_iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(label, names)| format!("{label}: {names}\n"))
+            .collect()
+    }
+
+    /// The brief for the prompt that asks for a scene's or beat's prose. It leaves
+    /// out what that prompt already holds: the target's own notes and the
+    /// writer's lines. The writer's facts are marked to stay whatever the size.
+    /// Also returns every bible entry its facts name.
+    pub fn prose_brief(
+        &self,
+        scene: &Scene,
+        target: NodeId,
+    ) -> Result<(StoryBrief, Vec<BibleGraphNodeId>), ReadError> {
+        let at = self.rank(scene);
+        let known = self.scene_facts(scene, usize::MAX)?;
+        let of_scene = target.0.to_string() == scene.node_id;
+        let true_now: HashSet<u32> = known.current.iter().map(|fact| fact.number).collect();
+        let line = |fact: &Fact| StoryBriefLine {
+            text: fact_line(fact) + &is_wrong(&known.wrong, fact),
+            fact: Some(fact.number),
+            given: true_now.contains(&fact.number),
+            fixed: fact.source == StoryFactSource::Writer,
+        };
+        let plain = |text: String, fixed: bool| StoryBriefLine {
+            text,
+            fact: None,
+            given: false,
+            fixed,
+        };
+        // At most `max` of the AI's facts, and every one of the writer's.
+        let facts = |heading: &str, keep: u8, max: usize, facts: Vec<&Fact>| {
+            let total = facts.len();
+            let mut of_ai = 0;
+            let lines: Vec<StoryBriefLine> = facts
+                .into_iter()
+                .map(line)
+                .filter(|line| {
+                    of_ai += usize::from(!line.fixed);
+                    line.fixed || of_ai <= max
+                })
+                .collect();
+            StoryBriefSection {
+                heading: heading.into(),
+                omitted: total - lines.len(),
+                lines,
+                keep,
+            }
+        };
+        let texts = |heading: String, keep: u8, lines: Vec<StoryBriefLine>| StoryBriefSection {
+            heading,
+            lines,
+            omitted: 0,
+            keep,
+        };
+        let now = |wanted: &dyn Fn(&Fact) -> bool| {
+            known
+                .current
+                .iter()
+                .filter(|fact| wanted(fact))
+                .collect::<Vec<_>>()
+        };
+        let ties = |fact: &Fact| fact.kind == StoryFactKind::Relationship;
+        let aims = |fact: &Fact| fact.kind == StoryFactKind::Goal;
+        let (of_writer, of_ai): (Vec<&Fact>, Vec<&Fact>) = known
+            .starting
+            .iter()
+            .partition(|fact| fact.source == StoryFactSource::Writer);
+        let beats = known
+            .contents
+            .get(&scene.number)
+            .into_iter()
+            .flat_map(|own| own.iter().skip(1))
+            .map(|beat| beat.notes.trim_end())
+            .filter(|notes| of_scene && !notes.is_empty())
+            .map(|notes| plain(format!("- {notes}"), true))
+            .collect();
+        let sections = vec![
+            texts(
+                "The writer's notes on its beats, in order:".into(),
+                9,
+                beats,
+            ),
+            facts("This scene must set (writer):", 9, 0, of_writer),
+            facts("Already planned for this scene (AI):", 5, 10, of_ai),
+            facts(
+                "True as this scene begins:",
+                7,
+                24,
+                now(&|fact| !of_minds(fact) && !ties(fact) && !aims(fact)),
+            ),
+            facts(
+                "Who knows, believes or claims what:",
+                6,
+                10,
+                now(&|fact| of_minds(fact)),
+            ),
+            facts(
+                "Relationships:",
+                5,
+                8,
+                now(&|fact| !of_minds(fact) && ties(fact)),
+            ),
+            facts("Goals:", 5, 8, now(&|fact| !of_minds(fact) && aims(fact))),
+            texts(
+                WAITING.into(),
+                7,
+                known
+                    .waiting
                     .iter()
-                    .filter(|entry| (entry.schema == "location") == place)
-                    .map(|entry| entry.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            for (label, names) in [("Where", names(true)), ("In this scene", names(false))] {
-                if !names.is_empty() {
-                    head.push_str(&format!("{label}: {names}\n"));
-                }
+                    .map(|fact| plain(undecided(fact), true))
+                    .collect(),
+            ),
+            texts(
+                later_heading(scene),
+                6,
+                self.later_lines(
+                    known.later.clone(),
+                    &known.settled,
+                    scene.number,
+                    LATER_FACTS,
+                )
+                .into_iter()
+                .map(|text| plain(text, false))
+                .collect(),
+            ),
+            texts(
+                EITHER_SIDE.into(),
+                4,
+                self.either_side(at, &known.contents)
+                    .into_iter()
+                    .map(|text| plain(text, false))
+                    .collect(),
+            ),
+        ];
+        let id = |id: &String| {
+            BibleGraphNodeId::new(id)
+                .map_err(|error| HistoryStoreError::InvalidId(error.to_string()))
+        };
+        let node = |scene: &Scene| {
+            uuid::Uuid::parse_str(&scene.node_id)
+                .map(NodeId)
+                .map_err(|error| HistoryStoreError::InvalidId(error.to_string()))
+        };
+        let named = [at.checked_sub(1), Some(at + 1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|rank| self.order.scenes.get(rank))
+            .chain(
+                scene
+                    .screen
+                    .checked_sub(1)
+                    .and_then(|screen| self.order.on_screen(screen)),
+            );
+        let mut scene_titles: Vec<(NodeId, String)> = Vec::new();
+        for named in named {
+            let titled = (node(named)?, named.title.clone());
+            if !scene_titles.contains(&titled) {
+                scene_titles.push(titled);
             }
         }
+        // Everyone the lines above can name, for the receipt of those names.
+        let mut mentioned: Vec<BibleGraphNodeId> = Vec::new();
+        for named in [
+            &known.starting,
+            &known.current,
+            &known.later,
+            &known.waiting,
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(Fact::named)
+        {
+            let id = id(&named.node_id)?;
+            if !mentioned.contains(&id) {
+                mentioned.push(id);
+            }
+        }
+        let brief = StoryBrief {
+            scene: node(scene)?,
+            opening: format!(
+                "This is S{}. {}\n{}",
+                scene.number,
+                self.when(scene, at),
+                Self::present(&known.entries)
+            ),
+            sections,
+            scene_titles,
+            reliance: StoryReliance {
+                entries: known.ids.iter().map(id).collect::<Result<_, _>>()?,
+                about_entries: super::plan::relied_on(
+                    self.conn,
+                    &self.order,
+                    scene.number,
+                    &known.ids,
+                )?
+                .iter()
+                .map(super::plan::stamp)
+                .collect(),
+                looked_up: Vec::new(),
+            },
+        };
+        Ok((brief, mentioned))
+    }
+
+    pub fn scene_brief(&self, given: &str) -> Result<Answer, ReadError> {
+        let scene = self.scene(given)?;
+        let at = self.rank(scene);
+        let SceneFacts {
+            contents,
+            script,
+            entries,
+            ids,
+            starting,
+            current,
+            wrong,
+            settled,
+            later,
+            waiting,
+        } = self.scene_facts(scene, ENTRIES)?;
+        let empty = Vec::new();
+        let own = contents.get(&scene.number).unwrap_or(&empty);
+        let head = format!(
+            "{}\n{}\n{}",
+            scene.label(),
+            self.when(scene, at),
+            Self::present(&entries)
+        );
 
         let group = |wanted: &dyn Fn(&Fact) -> bool| {
             current
@@ -123,7 +413,6 @@ impl Memory<'_> {
                 .filter(|fact| wanted(fact))
                 .collect::<Vec<_>>()
         };
-        let minds = |fact: &Fact| fact.holder.is_some() || fact.kind == StoryFactKind::Knows;
         let ties = |fact: &Fact| fact.kind == StoryFactKind::Relationship;
         let aims = |fact: &Fact| fact.kind == StoryFactKind::Goal;
         let of_writer: Vec<&Fact> = starting
@@ -133,11 +422,6 @@ impl Memory<'_> {
         let of_ai: Vec<&Fact> = starting
             .iter()
             .filter(|fact| fact.source != StoryFactSource::Writer)
-            .collect();
-        let later = facts::later(self.conn, &self.order, at, &Select::About(&ids))?;
-        let waiting: Vec<Fact> = facts::questions(self.conn)?
-            .into_iter()
-            .filter(|fact| fact.named().any(|named| ids.contains(&named.node_id)))
             .collect();
         let notes = own
             .iter()
@@ -172,27 +456,22 @@ impl Memory<'_> {
                 |_| String::new(),
             ),
             Section::new("True as this scene begins:", 7, 0, ASK).facts(
-                &group(&|fact| !minds(fact) && !ties(fact) && !aims(fact)),
+                &group(&|fact| !of_minds(fact) && !ties(fact) && !aims(fact)),
                 24,
                 |_| String::new(),
             ),
             Section::new("Who knows, believes or claims what:", 6, 0, ASK).facts(
-                &group(&minds),
+                &group(&of_minds),
                 10,
-                |fact| {
-                    wrong
-                        .get(&fact.number)
-                        .map(|truth| format!(" - wrong, see F{truth}"))
-                        .unwrap_or_default()
-                },
+                |fact| is_wrong(&wrong, fact),
             ),
             Section::new("Relationships:", 5, 0, ASK).facts(
-                &group(&|fact| !minds(fact) && ties(fact)),
+                &group(&|fact| !of_minds(fact) && ties(fact)),
                 8,
                 |_| String::new(),
             ),
             Section::new("Goals:", 5, 0, ASK).facts(
-                &group(&|fact| !minds(fact) && aims(fact)),
+                &group(&|fact| !of_minds(fact) && aims(fact)),
                 8,
                 |_| String::new(),
             ),
@@ -203,23 +482,8 @@ impl Memory<'_> {
                 scene.number,
                 LATER_FACTS,
             )),
-            Section::new(
-                "Waiting for the writer to decide, so don't rely on either:",
-                4,
-                0,
-                "",
-            )
-            .text(waiting.iter().take(4).map(|fact| {
-                format!(
-                    "{}{}",
-                    statement(fact),
-                    fact.disputes
-                        .map(|other| format!(" - disagrees with F{other}"))
-                        .unwrap_or_default()
-                )
-            })),
-            Section::new("Scenes either side, in story order:", 4, 0, "")
-                .text(self.either_side(at, &contents)),
+            Section::new(WAITING, 4, 0, "").text(waiting.iter().take(4).map(undecided)),
+            Section::new(EITHER_SIDE, 4, 0, "").text(self.either_side(at, &contents)),
         ];
         trim(
             &mut sections,
@@ -317,7 +581,7 @@ impl Memory<'_> {
             )
             .chain(self.cast.mentioned(&text));
         for entry in found {
-            if entries.len() < ENTRIES && !entries.contains(&entry) {
+            if !entries.contains(&entry) {
                 entries.push(entry);
             }
         }
@@ -350,9 +614,7 @@ impl Memory<'_> {
     fn either_side(&self, at: usize, contents: &HashMap<u32, Vec<NodeContent>>) -> Vec<String> {
         let describe = |scene: &Scene| {
             let own = contents.get(&scene.number).and_then(|parts| parts.first());
-            let text = own
-                .map(|own| own.scene_recap.clone().unwrap_or_else(|| own.notes.clone()))
-                .unwrap_or_default();
+            let text = own.map(|own| own.notes.clone()).unwrap_or_default();
             match clip(&text, 280) {
                 text if text.is_empty() => scene.label(),
                 text => format!("{}: {text}", scene.label()),

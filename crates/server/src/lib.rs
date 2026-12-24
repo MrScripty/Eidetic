@@ -70,6 +70,7 @@ pub(crate) mod propagation_proposal_target;
 pub(crate) mod propagation_proposal_update;
 pub mod reference_service;
 pub(crate) mod revision_projection;
+pub(crate) mod scene_prompt;
 pub(crate) mod script_block_create;
 pub(crate) mod script_block_edit;
 pub(crate) mod script_block_remove;
@@ -140,6 +141,8 @@ mod scene_context_membership_service_tests;
 
 #[cfg(test)]
 mod canonical_generation_service_tests;
+#[cfg(test)]
+mod scene_generation_tests;
 
 #[cfg(test)]
 pub(crate) mod write_concurrency_probe;

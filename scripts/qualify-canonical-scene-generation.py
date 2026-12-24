@@ -13,6 +13,7 @@ import native_driver as ui
 
 
 NOTES = 'Exact new scene notes: Mara waits beside the station.\n'
+SETTLED = 'the last train is cancelled'
 CHANGED_NOTES = 'Exact changed scene notes: Mara has already left the station.\n'
 ANCHOR = 'Exact manual new-scene anchor B.\n'
 A = 'Exact existing authored scene A.\n\n'
@@ -22,7 +23,6 @@ DELAYED = 'Synthetic delayed response that must not enter the script.'
 # A saved line is shown without its trailing breaks once the page reads it back.
 SHOWN = [OUTPUT, ANCHOR.rstrip()]
 BLOCKED = 'zq'
-BLOCK_START = '--- document='
 # The manual anchor is the only text of scene B the prompt may show. The AI writes
 # the two gaps around it and never returns it.
 SCENE = ('[GAP 1]\n[ANCHOR 1 of 1 | between gap 1 and gap 2 | block_type=action]\n'
@@ -35,35 +35,38 @@ def gap_answer(text):
     return f'[GAP 1]\n{text}\n[/GAP 1]\n[GAP 2]\n[/GAP 2]\n'
 
 
-def serialized_blocks(rows):
-    return ''.join(f'--- document={d} segment={s} block={b} block_revision={br} segment_revision={sr} presentation={start}..{end}ms block_type={kind} ---\n{text}\n\n'
-                   for d, s, b, br, sr, start, end, kind, text in rows)
+def shown_script(rows):
+    """Saved scenes as the prompt shows them: their text, with a rule between scenes."""
+    shown, segment = '', None
+    for row in rows:
+        if segment not in (None, row[1]):
+            shown += '---\n'
+        segment = row[1]
+        shown += row[-1] if row[-1].endswith('\n') else row[-1] + '\n'
+    return shown
 
 
 def exact_context(user, expected):
-    """Exact complete serialized blocks, including ordered identity/kind/text/revisions.
+    """Exact saved script around the scene, in order, and the scene itself as gaps.
 
     Scene B appears only as the gapped scene, never as context. A swapped, extra,
-    duplicated or obsolete block therefore cannot pass. Instruction wording around
-    the evidence is not checked.
+    duplicated or obsolete text therefore cannot pass. Headings and instructions
+    are not checked. Which saved revisions were shown is on the saved command;
+    see consumed_rows.
     """
-    if BLOCK_START not in user:
-        return False
-    section = user[user.index(BLOCK_START):]
-    context = serialized_blocks(expected)
-    return (section.startswith(context)
-            and section[len(context):].count(SCENE) == 1
-            and user.count(BLOCK_START) == len(expected)
+    return (user.count(f'\n{shown_script(expected)}\n') == 1
+            and user.count(SCENE) == 1
             and user.count(NOTES) == 1
-            and user.count("profile.tagline: Mara's umbrella is blue.") == 1
-            and all(user.count(text) == sum(row[-1] == text for row in expected) + (text == ANCHOR)
+            and user.count("Mara, tagline: Mara's umbrella is blue.") == 1
+            and all(user.count(text.strip()) == sum(row[-1] == text for row in expected) + (text == ANCHOR)
                     for text in (ANCHOR, A, OUTPUT, HUMAN, DELAYED)))
 
 
-def exact_recap(user):
-    """The recap reads the finished scene in script order, and no other scene."""
-    return (user.count(f'{OUTPUT}\n\n{ANCHOR.rstrip()}\n') == 1
-            and not any(text.strip() in user for text in (A, HUMAN, DELAYED)))
+def consumed_rows(command):
+    """Identity, revisions, kind and text of each block the saved scene was written from."""
+    return [tuple(block[key] for key in ('document_id', 'segment_id', 'block_id', 'revision_event_id',
+                                         'segment_revision_event_id', 'start_ms', 'end_ms', 'block_kind', 'text'))
+            for block in command['script_inputs']]
 
 
 def context_rows(database, target_segment):
@@ -80,6 +83,10 @@ def canonical_rows(database):
 
 def generation_commands(database):
     return ui.query(database, "SELECT id,payload_json FROM commands WHERE payload_type='script.generate_block' ORDER BY rowid")
+
+
+def saved_facts(database):
+    return ui.query(database, 'SELECT source,status,value_text,created_event_id,updated_event_id FROM story_facts ORDER BY number')
 
 
 def saved_notes(database, node_id):
@@ -114,23 +121,23 @@ class CanonicalProvider(ui.FixtureProvider):
         except (ValueError, KeyError, StopIteration, TypeError):
             self.send_error(400)
             return
-        recap = user.startswith('Generate a scene recap for this screenplay beat:')
+        if self.finish_planning(body):
+            return
         with self.records_lock:
             generations = sum(r.get('accepted', False) and r['kind'] == 'generation' for r in self.records)
-            phase = 'recap' if recap else f'generation{generations + 1}'
+            phase = f'generation{generations + 1}'
             expected = self.expected.get(phase)
-            exact = (exact_recap(user)
-                     if recap else expected is not None and exact_context(user, expected))
-            prior_recap = any(r.get('accepted') and r['phase'] == 'recap' for r in self.records)
-            accepted = (body.get('stream') is True and exact and phase in ('generation1', 'recap', 'generation2')
-                        and (not recap or generations == 1) and (phase != 'generation2' or prior_recap)
+            exact = expected is not None and exact_context(user, expected)
+            # Only the first scene's plan settles a fact, and its prose must be told once.
+            told = user.count(SETTLED) == (1 if phase == 'generation1' and self.settles else 0)
+            accepted = (body.get('stream') is True and exact and told and phase in ('generation1', 'generation2')
                         and not any(r.get('accepted') and r['phase'] == phase for r in self.records))
-            record = {'kind': 'recap' if recap else 'generation', 'phase': phase,
-                      'ordered_serialized_context_exact': exact, 'accepted': accepted, 'stream': body.get('stream') is True,
+            record = {'kind': 'generation', 'phase': phase,
+                      'ordered_script_context_exact': exact, 'settled_fact_told_as_planned': told, 'accepted': accepted, 'stream': body.get('stream') is True,
                       'real_model': False, 'user_sha256': hashlib.sha256(user.encode()).hexdigest()}
             if expected is not None:
                 record['expected_block_ids'] = [row[2] for row in expected]
-                record['expected_section_sha256'] = hashlib.sha256(serialized_blocks(expected).encode()).hexdigest()
+                record['expected_section_sha256'] = hashlib.sha256(shown_script(expected).encode()).hexdigest()
             self.records.append(record)
         if not accepted:
             self.send_error(422, 'Exact canonical HTTP fixture request required')
@@ -140,7 +147,7 @@ class CanonicalProvider(ui.FixtureProvider):
             if not self.release.wait(timeout=90):
                 self.send_error(504, 'Native edit did not release fixture')
                 return
-        text = 'Synthetic recap: Mara waits beside the station.' if recap else gap_answer(DELAYED if phase == 'generation2' else OUTPUT)
+        text = gap_answer(DELAYED if phase == 'generation2' else OUTPUT)
         data = (f'data: {json.dumps({"choices": [{"delta": {"content": text}}]})}\n\ndata: [DONE]\n\n').encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -182,12 +189,23 @@ def generate_around(run, b_id, anchor, original_a):
     """Generate around the anchor from exactly the saved context; return the whole scene."""
     application, window, database = run.application, run.window, run.database
     CanonicalProvider.expected['generation1'] = context_rows(database, f'script.segment.{b_id}')
+    shown = canonical_rows(database)  # The scene's own anchor is shown too, as gaps around it.
+    number = ui.query(database, 'SELECT number FROM story_scenes WHERE node_id=?', (b_id,))[0][0]
+    CanonicalProvider.settles = (f'S{number}', [{'about': 'Mara', 'kind': 'knows', 'value': SETTLED}])
+    if saved_facts(database):
+        raise RuntimeError('Unexpected story facts before the first generated scene')
     ui.generate_scene(application, window)
     scene = ui.wait_saved('new scene canonical generated output', database, b_id,
                           [('action', OUTPUT), ('action', ANCHOR)])
-    ui.wait_for('completed synthetic recap', lambda: any(r['phase'] == 'recap' and r['accepted'] for r in CanonicalProvider.records))
+    ui.require_planned_scene()
     commands = generation_commands(database)
-    binding = json.loads(commands[-1][1])['target_binding']
+    command = json.loads(commands[-1][1])
+    if consumed_rows(command) != shown:
+        raise RuntimeError('Saved command does not record the exact script it was shown')
+    # The fact this scene settles is saved by the same change as its text.
+    if saved_facts(database) != [('ai', 'current', SETTLED, scene[0].revision, scene[0].revision)]:
+        raise RuntimeError('Planned fact was not saved in the same change as the scene')
+    binding = command['target_binding']
     if (len(commands) != 1 or binding['node_id'] != b_id or binding['notes'] != NOTES
             or binding['segment_revision_event_id'] != anchor.revision
             or binding['block_revision_event_id'] is not None):
@@ -196,6 +214,7 @@ def generate_around(run, b_id, anchor, original_a):
         raise RuntimeError('Initial generation changed human screenplay')
     ui.readable_lines(application, window, SHOWN)
     run.evidence['generation'] = {'revision_event_id': scene[0].revision, 'target_binding': binding,
+        'settled_fact_saved_with_scene': SETTLED,
         'manual_anchor_unchanged': True, 'A_unchanged': True, 'project_reopened_after_creation': False}
     run.checkpoint('native generation immediately after canonical scene creation; saved output visible')
     run.capture('eidetic-canonical-scene-generated.png')
@@ -209,6 +228,8 @@ def refuse_outdated_answer(run, b_id, scene):
     CanonicalProvider.expected['generation2'] = context_rows(database, f'script.segment.{b_id}')
     if [row[-1] for row in canonical_rows(database)] != [OUTPUT, ANCHOR, A]:
         raise RuntimeError('Unexpected regeneration context order')
+    facts = saved_facts(database)
+    CanonicalProvider.settles = None
     ui.generate_scene(application, window)
     ui.wait_for('paused second production HTTP request', CanonicalProvider.delayed_seen.is_set)
 
@@ -240,13 +261,14 @@ def refuse_outdated_answer(run, b_id, scene):
     # A late write would follow the refusal, so look again after automatic saving is due.
     time.sleep(2)
     if (ui.blocks(database, b_id) != scene or ui.blocks(database, a_id) != human
-            or saved_notes(database, b_id) != CHANGED_NOTES or generation_commands(database) != commands):
-        raise RuntimeError('Delayed response changed human text, the scene note or history')
+            or saved_notes(database, b_id) != CHANGED_NOTES or generation_commands(database) != commands
+            or saved_facts(database) != facts):
+        raise RuntimeError('Delayed response changed human text, the scene note, story facts or history')
     if any(DELAYED in text for _, text in ui.page_lines(application)):
         raise RuntimeError('Refused text is still shown on the page')
     ui.readable_lines(application, window, SHOWN)
     run.evidence['delayed_refusal'] = {'generation_commands_unchanged': True, 'visible_native_refusal': True,
-        'human_line_anchor_and_saved_scene_unchanged': True, 'refused_text_absent_from_page': True}
+        'human_line_anchor_saved_scene_and_facts_unchanged': True, 'refused_text_absent_from_page': True}
     run.checkpoint('stale output refused; human text, saved scene and changed note retained')
     run.capture('eidetic-canonical-scene-refused.png')
 

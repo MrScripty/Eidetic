@@ -45,6 +45,8 @@ class BiblePlanProvider(bible.BibleFactProvider):
             return
         data = self.rfile.read(size)
         body = json.loads(data)
+        if self.finish_planning(body):
+            return
         user = next((m['content'] for m in body.get('messages', []) if m.get('role') == 'user'), '')
         gold = f'profile.tagline: {GOLD}' in user
         stream = body.get('stream') is True

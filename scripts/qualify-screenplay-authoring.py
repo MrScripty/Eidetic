@@ -19,8 +19,6 @@ class AuthoringProvider(ui.FixtureProvider):
     records_lock = threading.Lock()
 
     def contains_expected_context(self, user, kind):
-        if kind == 'recap':
-            return ui.GENERATED_TEXT in user
         return ui.contains_scene(user, EDITED if kind == 'preview' else ui.MANUAL)
 
 
@@ -50,6 +48,7 @@ def author(run):
     ui.select_clip(application, window, run.fixture['b']['name'])
     ui.generate_scene(application, window)
     b = ui.wait_saved('saved generated second scene', database, b_id, [('action', ui.GENERATED_TEXT)])[0]
+    ui.require_planned_scene()
     if ui.blocks(database, a_id) != a:
         raise RuntimeError('Generation changed the scene the writer wrote')
     evidence['generated_fixture_block'] = {'block_id': b.id, 'revision_event_id': b.revision}

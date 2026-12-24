@@ -37,21 +37,6 @@ impl Backend {
         }
     }
 
-    /// Generate and collect the full response into a single string.
-    pub async fn generate_full(
-        &self,
-        prompt: &ChatPrompt,
-        config: &AiConfig,
-    ) -> Result<String, Error> {
-        use futures::StreamExt;
-        let mut stream = self.generate(prompt, config).await?;
-        let mut full = String::new();
-        while let Some(item) = stream.next().await {
-            full.push_str(&item?);
-        }
-        Ok(full)
-    }
-
     /// Non-streaming generation with JSON mode — constrains the model to
     /// produce valid JSON output.  Used for structured extraction results.
     pub async fn generate_json(

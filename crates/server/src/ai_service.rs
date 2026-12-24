@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use eidetic_core::Project;
+use eidetic_core::ai::backend::GenerateRequest;
 use eidetic_core::ai::prompt::build_generate_request;
 use eidetic_core::contracts::{
-    AffectProjection, AffectTarget, AiBibleContextProjection, ProjectionEnvelope,
+    AffectProjection, AffectTarget, BibleGraphNodeId, ProjectionEnvelope,
 };
 use eidetic_core::timeline::node::NodeId;
 use serde::{Deserialize, Serialize};
@@ -17,8 +18,10 @@ pub use crate::child_plan_generation::generate_children;
 
 use crate::ai_backends::Backend;
 use crate::backend_error::BackendError;
+use crate::history_store::HistoryStoreError;
 use crate::prompt_format::build_chat_prompt;
 use crate::state::{AiConfig, AppState, BackendType};
+use crate::story_memory::read::{Memory, ReadError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiStatus {
@@ -35,6 +38,8 @@ pub struct AiConfigUpdate {
     pub model: Option<String>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<usize>,
+    pub context_tokens: Option<usize>,
+    pub plan_scenes: Option<bool>,
     pub base_url: Option<String>,
     pub api_key: Option<Option<String>>,
 }
@@ -92,7 +97,14 @@ pub async fn preview_ai_context_at_story_time(
         .map_err(|error| BackendError::BadRequest(error.to_string()))?;
     attach_ai_generation_context_at_story_time(&mut request, project_path, node_id, story_time_ms)
         .await?;
-    let prompt = build_chat_prompt(&request);
+    let budget = crate::scene_prompt::budget(&state.ai_config.lock());
+    let prompt = if crate::scene_prompt::writes_prose(request.target_node.level) {
+        // A scene too large to send is still worth looking at.
+        crate::scene_prompt::fit(&mut request, budget)
+            .unwrap_or_else(|_| build_chat_prompt(&request))
+    } else {
+        build_chat_prompt(&request)
+    };
 
     Ok(AiContextPreview {
         system: prompt.system,
@@ -113,6 +125,12 @@ pub fn update_ai_config(state: &AppState, update: AiConfigUpdate) -> AiConfig {
     }
     if let Some(max_tokens) = update.max_tokens {
         config.max_tokens = max_tokens;
+    }
+    if let Some(context_tokens) = update.context_tokens {
+        config.context_tokens = context_tokens;
+    }
+    if let Some(plan_scenes) = update.plan_scenes {
+        config.plan_scenes = plan_scenes;
     }
     if let Some(base_url) = update.base_url {
         config.base_url = base_url;
@@ -138,175 +156,162 @@ pub(crate) async fn active_sqlite_project(
     Ok((project, project_path))
 }
 
+/// At the time the scene itself plays.
+#[cfg(test)]
 pub(crate) async fn attach_ai_generation_context(
-    request: &mut eidetic_core::ai::backend::GenerateRequest,
+    request: &mut GenerateRequest,
     path: PathBuf,
     node_id: NodeId,
 ) -> Result<(), BackendError> {
     attach_ai_generation_context_at_story_time(request, path, node_id, None).await
 }
 
+/// Add everything saved that the prompt draws on, with a receipt for each part.
+/// A scene or beat gets its story memory brief and the bible entries it
+/// involves; an outline gets the wider bible.
 pub(crate) async fn attach_ai_generation_context_at_story_time(
-    request: &mut eidetic_core::ai::backend::GenerateRequest,
+    request: &mut GenerateRequest,
     path: PathBuf,
     node_id: NodeId,
     story_time_ms: Option<u64>,
 ) -> Result<(), BackendError> {
-    let range = request.target_node.time_range;
-    let script_path = path.clone();
-    let expected_node = request.target_node.clone();
-    let expected_ancestors = request.ancestor_chain.clone();
-    let mut script_request = request.clone();
-    let (
-        script_request,
-        scope,
-        target,
-        arcs,
-        arc_inputs,
-        ancestor_notes,
-        arc_description_applicability,
-        titles,
-    ) = tokio::task::spawn_blocking(move || {
-        let conn = crate::sqlite::open_write_connection(&script_path)
+    let capture_path = path.clone();
+    let mut captured = request.clone();
+    *request = tokio::task::spawn_blocking(move || {
+        let conn = crate::sqlite::open_write_connection(&capture_path)
             .map_err(|error| BackendError::internal(error.to_string()))?;
-        crate::script_store::create_schema(&conn)
+        crate::story_memory::create_schema(&conn)
+            .and_then(|()| crate::script_store::create_schema(&conn))
+            .and_then(|()| crate::bible_graph_store::create_schema(&conn))
             .map_err(|error| BackendError::internal(error.to_string()))?;
         let tx = conn
             .unchecked_transaction()
             .map_err(|error| BackendError::internal(error.to_string()))?;
-        let target = crate::script_generation_target::capture(&tx, &expected_node)
-            .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let ancestor_notes =
-            crate::ancestor_notes_lineage::capture_generation(&tx, node_id, &expected_ancestors)
-                .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let mut blocks = crate::ai_script_context::load_script_context(
-            &tx,
-            node_id,
-            range.start_ms,
-            range.end_ms,
-        )
-        .map_err(|error| BackendError::internal(error.to_string()))?;
-        let anchors = target
-            .scene
-            .as_ref()
-            .map(|scene| scene.anchors.clone())
-            .unwrap_or_default();
-        if !anchors.is_empty() {
-            // The draft being replaced is not supplied, so it is not recorded
-            // as consumed evidence either.
-            let segment = crate::script_scene_layout::segment_id(node_id);
-            blocks.retain(|block| {
-                block.segment_id != segment
-                    || anchors
-                        .iter()
-                        .any(|anchor| anchor.block_id == block.block_id)
-            });
-        }
-        script_request.user_written_anchors = anchors;
-        let scope = crate::script_context_scope::capture(
-            &tx,
-            node_id,
-            range.start_ms,
-            range.end_ms,
-            &blocks,
-        )
-        .map_err(|error| BackendError::internal(error.to_string()))?;
-        // Capture only names retained by the actual canonical prompt transform.
-        // Legacy recaps are removed here, so their titles were never consumed.
-        crate::ai_script_context::attach_script_context(&mut script_request, blocks);
-        let supplied_titles = crate::timeline_title_lineage::supplied_titles(&script_request)
-            .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let titles = crate::timeline_title_lineage::capture_generation(&tx, &supplied_titles)
-            .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let (arcs, arc_inputs) = crate::story_arc_lineage::capture(&tx, node_id, &[])
-            .map_err(|error| BackendError::bad_request(error.to_string()))?;
-        let arc_description_applicability =
-            crate::arc_description_applicability::capture(&tx, node_id, &arc_inputs)
-                .map_err(|error| BackendError::bad_request(error.to_string()))?;
+        capture_context(&tx, &mut captured, node_id, story_time_ms)?;
         tx.commit()
             .map_err(|error| BackendError::internal(error.to_string()))?;
-        Ok::<_, BackendError>((
-            script_request,
-            scope,
-            target,
-            arcs,
-            arc_inputs,
-            ancestor_notes,
-            arc_description_applicability,
-            titles,
-        ))
+        Ok::<_, BackendError>(captured)
     })
     .await
     .map_err(|error| BackendError::internal(format!("script context task failed: {error}")))??;
-    *request = script_request;
-    request.tagged_arcs = arcs;
-    request.arc_inputs = Some(arc_inputs);
-    request.arc_description_applicability = Some(arc_description_applicability);
-    request.script_context_scope = Some(scope);
-    request.generation_target = Some(target);
-    request.ancestor_notes_inputs = Some(ancestor_notes);
-    request.timeline_title_inputs = Some(titles);
-    let (
-        bible_context,
-        bible_inputs,
-        bible_context_scope,
-        bible_relationship_inputs,
-        bible_node_name_inputs,
-    ) = load_ai_bible_context_projection(path.clone(), node_id, story_time_ms).await?;
-    request.bible_context = Some(bible_context);
-    request.bible_inputs = Some(bible_inputs);
-    request.bible_node_name_inputs = Some(bible_node_name_inputs);
-    request.bible_relationship_inputs = Some(bible_relationship_inputs);
-    request.bible_context_scope = Some(bible_context_scope);
     request.affect_context = Some(load_ai_affect_projection(path, node_id).await?);
     Ok(())
 }
 
-pub(crate) async fn load_ai_bible_context_projection(
-    path: PathBuf,
+/// One snapshot for the whole prompt, so its parts cannot disagree.
+fn capture_context(
+    tx: &rusqlite::Connection,
+    request: &mut GenerateRequest,
     node_id: NodeId,
     story_time_ms: Option<u64>,
-) -> Result<
-    (
-        ProjectionEnvelope<AiBibleContextProjection>,
-        Vec<eidetic_core::contracts::BibleFieldInput>,
-        eidetic_core::contracts::BibleContextScope,
-        Vec<eidetic_core::contracts::BibleRelationshipInput>,
-        Vec<eidetic_core::contracts::BibleNodeNameInput>,
-    ),
-    BackendError,
-> {
-    tokio::task::spawn_blocking(move || {
-        let conn = crate::sqlite::open_write_connection(&path).map_err(|error| {
-            BackendError::Internal(format!("open AI bible context database failed: {error}"))
-        })?;
-        crate::bible_graph_store::create_schema(&conn)
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        let tx = conn
-            .unchecked_transaction()
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        let context = crate::ai_context_projection::load_ai_bible_context_projection(
-            &tx,
+) -> Result<(), BackendError> {
+    let internal = |error: HistoryStoreError| BackendError::internal(error.to_string());
+    let stale = |error: HistoryStoreError| BackendError::bad_request(error.to_string());
+    let range = request.target_node.time_range;
+    let prose = crate::scene_prompt::writes_prose(request.target_node.level);
+    let target =
+        crate::script_generation_target::capture(tx, &request.target_node).map_err(stale)?;
+    request.ancestor_notes_inputs = Some(
+        crate::ancestor_notes_lineage::capture_generation(tx, node_id, &request.ancestor_chain)
+            .map_err(stale)?,
+    );
+    let mut blocks =
+        crate::ai_script_context::load_script_context(tx, node_id, range.start_ms, range.end_ms)
+            .map_err(internal)?;
+    let anchors = target
+        .scene
+        .as_ref()
+        .map(|scene| scene.anchors.clone())
+        .unwrap_or_default();
+    if prose || !anchors.is_empty() {
+        // The draft being replaced is not supplied, so it is not recorded
+        // as consumed evidence either.
+        let segment = crate::script_scene_layout::segment_id(node_id);
+        blocks.retain(|block| {
+            block.segment_id != segment
+                || anchors
+                    .iter()
+                    .any(|anchor| anchor.block_id == block.block_id)
+        });
+    }
+    request.user_written_anchors = anchors;
+    request.script_context_scope = Some(
+        crate::script_context_scope::capture(tx, node_id, range.start_ms, range.end_ms, &blocks)
+            .map_err(internal)?,
+    );
+    crate::ai_script_context::attach_script_context(request, blocks);
+    let (arcs, arc_inputs) = crate::story_arc_lineage::capture(tx, node_id, &[]).map_err(stale)?;
+    request.arc_description_applicability = Some(
+        crate::arc_description_applicability::capture(tx, node_id, &arc_inputs).map_err(stale)?,
+    );
+    request.tagged_arcs = arcs;
+    request.arc_inputs = Some(arc_inputs);
+    request.generation_target = Some(target);
+
+    let entries = if prose {
+        capture_brief(tx, request, node_id)?
+    } else {
+        None
+    };
+    // The brief names scenes of its own, so titles come after it.
+    let supplied_titles = crate::timeline_title_lineage::supplied_titles(request).map_err(stale)?;
+    request.timeline_title_inputs = Some(
+        crate::timeline_title_lineage::capture_generation(tx, &supplied_titles).map_err(stale)?,
+    );
+    let bible = match entries {
+        Some((entries, named)) => crate::ai_context_projection::load_scene_bible_context(
+            tx,
+            node_id,
+            &entries,
+            &named,
+            story_time_ms,
+        ),
+        None => crate::ai_context_projection::load_ai_bible_context_projection(
+            tx,
             node_id,
             story_time_ms,
-        )
-        .map_err(|error| BackendError::internal(error.to_string()))?;
-        let inputs = crate::bible_field_lineage::capture(&tx, &context.payload)
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        let names = crate::bible_node_name_lineage::capture(&tx, &context.payload)
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        let relationships = crate::bible_relationship_lineage::capture(&tx, &context.payload)
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        let scope = crate::bible_context_scope::capture(&tx, node_id, &inputs)
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        tx.commit()
-            .map_err(|error| BackendError::internal(error.to_string()))?;
-        Ok((context, inputs, scope, relationships, names))
-    })
-    .await
-    .map_err(|error| {
-        BackendError::Internal(format!("AI bible context projection task failed: {error}"))
-    })?
+        ),
+    }
+    .map_err(internal)?;
+    let inputs = crate::bible_field_lineage::capture(tx, &bible.payload).map_err(internal)?;
+    request.bible_context_scope =
+        Some(crate::bible_context_scope::capture(tx, node_id, &inputs).map_err(internal)?);
+    request.bible_inputs = Some(inputs);
+    request.bible_node_name_inputs =
+        Some(crate::bible_node_name_lineage::capture(tx, &bible.payload).map_err(internal)?);
+    request.bible_relationship_inputs =
+        Some(crate::bible_relationship_lineage::capture(tx, &bible.payload).map_err(internal)?);
+    request.bible_context = Some(bible);
+    Ok(())
+}
+
+type NamedEntries = (Vec<BibleGraphNodeId>, Vec<BibleGraphNodeId>);
+
+/// The scene's story memory brief, and the bible entries it involves and names.
+fn capture_brief(
+    tx: &rusqlite::Connection,
+    request: &mut GenerateRequest,
+    node_id: NodeId,
+) -> Result<Option<NamedEntries>, BackendError> {
+    let failed = |error: ReadError| match error {
+        ReadError::Caller(message) => BackendError::bad_request(message),
+        ReadError::Store(error) => BackendError::internal(error.to_string()),
+    };
+    let memory = Memory::load(tx).map_err(|error| failed(error.into()))?;
+    let Some(scene) = memory
+        .scene_of_node(&node_id.0.to_string())
+        .map_err(failed)?
+    else {
+        return Ok(None);
+    };
+    let (brief, named) = memory.prose_brief(scene, node_id).map_err(failed)?;
+    // The brief already says what happens in the scenes either side.
+    request
+        .siblings
+        .retain(|sibling| !brief.scene_titles.iter().any(|(id, _)| *id == sibling.id));
+    let entries = brief.reliance.entries.clone();
+    request.story_brief = Some(brief);
+    Ok(Some((entries, named)))
 }
 
 pub(crate) async fn load_ai_affect_projection(
@@ -370,6 +375,8 @@ mod tests {
                 model: Some("open-model".to_string()),
                 temperature: Some(0.2),
                 max_tokens: Some(1024),
+                context_tokens: Some(8192),
+                plan_scenes: Some(false),
                 base_url: Some("https://example.test/v1".to_string()),
                 api_key: Some(Some(String::new())),
             },
@@ -379,6 +386,8 @@ mod tests {
         assert_eq!(config.model, "open-model");
         assert_eq!(config.temperature, 0.2);
         assert_eq!(config.max_tokens, 1024);
+        assert_eq!(config.context_tokens, 8192);
+        assert!(!config.plan_scenes);
         assert_eq!(config.base_url, "https://example.test/v1");
         assert_eq!(config.api_key, None);
     }

@@ -9,8 +9,9 @@ fn invalid() -> HistoryStoreError {
     HistoryStoreError::InvalidValue("consumed timeline title evidence is stale or invalid".into())
 }
 
-/// These are precisely the node names formatted by build_chat_prompt. Never
-/// resolve a recap name by text: distinct nodes can have identical titles.
+/// The node names a prompt can show. A size budget may leave some out, and the
+/// prompt then drops their receipts. Never resolve one by its text: distinct
+/// nodes can have identical titles.
 pub(crate) fn supplied_titles(
     request: &GenerateRequest,
 ) -> Result<Vec<(NodeId, String)>, HistoryStoreError> {
@@ -22,8 +23,8 @@ pub(crate) fn supplied_titles(
             .chain(&request.siblings)
             .map(|node| (node.id, node.name.clone())),
     );
-    for recap in &request.surrounding_context.preceding_recaps {
-        supplied.push((recap.node_id.ok_or_else(invalid)?, recap.node_name.clone()));
+    if let Some(brief) = &request.story_brief {
+        supplied.extend(brief.scene_titles.iter().cloned());
     }
     let mut unique: Vec<(NodeId, String)> = Vec::new();
     for (id, name) in supplied {

@@ -125,8 +125,9 @@ pub use story_arc::{
 pub use story_memory::{
     AnswerStoryQuestionCommand, RecordSceneReceiptCommand, RecordStoryFactsCommand,
     RetireStoryFactCommand, ReviseStoryFactCommand, STORY_FACT_MAX_BATCH, STORY_FACT_MAX_CHARS,
-    SetStoryPlacementCommand, StoryFactDraft, StoryFactEvidence, StoryFactKind, StoryFactOrigin,
-    StoryFactSource, StoryFactStance, StoryFactStatus, StoryPlacement,
+    SceneMemoryInput, ScenePlan, SetStoryPlacementCommand, StoryFactDraft, StoryFactEvidence,
+    StoryFactKind, StoryFactOrigin, StoryFactSource, StoryFactStamp, StoryFactStance,
+    StoryFactStatus, StoryPlacement, StoryReliance,
 };
 pub use timeline_command::{
     ApplyTimelineChildCommand, ApplyTimelineChildrenCommand, CreateTimelineChildFromParentCommand,
