@@ -17,6 +17,7 @@ mod selected_node_editor;
 mod semantic_dependency;
 mod semantic_proposal;
 mod story_arc;
+mod story_memory;
 mod timeline_command;
 mod timeline_render;
 
@@ -129,6 +130,12 @@ pub use story_arc::{
     CreateStoryArcCommand, DeleteStoryArcCommand, SetStoryArcMetadataCommand, StoryArcFieldInput,
     StoryArcListProjection, StoryArcProgressionProjection, StoryArcPromptField,
 };
+pub use story_memory::{
+    AnswerStoryQuestionCommand, RecordSceneReceiptCommand, RecordStoryFactsCommand,
+    RetireStoryFactCommand, ReviseStoryFactCommand, STORY_FACT_MAX_BATCH, STORY_FACT_MAX_CHARS,
+    SetStoryPlacementCommand, StoryFactDraft, StoryFactEvidence, StoryFactKind, StoryFactOrigin,
+    StoryFactSource, StoryFactStance, StoryFactStatus, StoryPlacement,
+};
 pub use timeline_command::{
     ApplyTimelineChildCommand, ApplyTimelineChildrenCommand, CreateTimelineChildFromParentCommand,
     CreateTimelineNodeCommand, CreateTimelineRelationshipCommand, DeleteTimelineNodeCommand,
@@ -232,6 +239,9 @@ pub enum ObjectKind {
     AgentToolCall,
     AgentToolResult,
     AffectValue,
+    StoryFact,
+    StoryPlacement,
+    StorySceneReceipt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,6 +8,7 @@ This directory models story arcs, character-facing context, and progression anal
 |-------------|-------------|
 | `arc.rs` | Story-arc identities, types, and color metadata. |
 | `progression.rs` | Arc progression analysis over timeline state. |
+| `scene_order.rs` | The order scenes happen in, from screen order and the writer's placements, and the cycle check. |
 | `character.rs` | Character-focused helper types for generated plans and timeline-adjacent flows. |
 
 ## Problem
@@ -26,6 +27,9 @@ Keep story-arc and progression analysis here. Put bible/worldbuilding structure 
 ## Invariants
 - Arc types stay serializable for current project payloads.
 - Bible graph state is accessed through graph command/projection contracts, not story module entity structs.
+
+- Story order returns every scene once. A scene is shown where it happens unless
+  the writer says otherwise, and a deleted anchor returns it to its screen place.
 
 ## Revisit Triggers
 - A future change needs AI context from bible graph state.
