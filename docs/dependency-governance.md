@@ -58,6 +58,15 @@ Override the source with `EIDETIC_PUMAS_LIBRARY_REPOSITORY`,
 `EIDETIC_PUMAS_LIBRARY_REF`, or `EIDETIC_PUMAS_LIBRARY_ROOT` when CI uses a
 private mirror or an already provisioned checkout.
 
+## Script Exchange Dependencies
+
+- `printpdf` 0.3.4 (MIT), without default features, draws the PDF from Eidetic's own
+  page layout. It replaces `genpdf`, which laid out text itself.
+- `roxmltree` 0.20 (MIT or Apache-2.0) reads Final Draft files. It does not load
+  external entities, and DTDs stay disabled because the files are untrusted.
+- Courier Prime (OFL-1.1) is bundled in `crates/server/assets/fonts` with its licence,
+  so exports do not depend on fonts installed on the machine. It covers Latin text.
+
 ## Tracked Exceptions
 
 - Duplicate Rust crates are currently reviewed as warnings. The Bevy, Tauri,

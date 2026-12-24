@@ -11,4 +11,4 @@ mod template;
 
 pub use error::{Error, Result};
 pub use project::Project;
-pub use template::Template;
+pub use template::{PAGE_MS, Template, structured_project};

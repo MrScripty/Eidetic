@@ -16,15 +16,18 @@ pub fn validate_name(name: &str, field_name: &str) -> Result<(), BackendError> {
             "{field_name} must be at most {MAX_NAME_LENGTH} characters"
         )));
     }
-    if !trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '_' || c == '-')
-    {
+    if !trimmed.chars().all(is_name_character) {
         return Err(BackendError::bad_request(format!(
             "{field_name} contains unsupported characters"
         )));
     }
     Ok(())
+}
+
+/// Titles may use any script and punctuation. Path separators are refused
+/// because a title can never mean a location; folders get a file-safe copy.
+pub(crate) fn is_name_character(value: char) -> bool {
+    !value.is_control() && value != '/' && value != '\\'
 }
 
 pub fn validate_positive_finite_f32(value: f32, field_name: &str) -> Result<(), BackendError> {
@@ -197,6 +200,13 @@ pub(crate) mod tests {
     fn validate_name_rejects_empty() {
         let err = validate_name("   ", "project name").unwrap_err();
         assert_eq!(err.message(), "project name is required");
+    }
+
+    #[test]
+    fn validate_name_accepts_real_titles() {
+        for title in ["What's Left?", "Amélie", "雨の町", "Act: One & Two"] {
+            assert!(validate_name(title, "project name").is_ok(), "{title}");
+        }
     }
 
     #[test]

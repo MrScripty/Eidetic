@@ -48,6 +48,8 @@ Native graph and timeline runners reserve one process-wide winit event loop. Hid
 - The desktop builder registers `command_script_block_create` alongside existing
   edit commands so an empty screenplay can be authored through the same native
   invoke/event boundary.
+- `script_export` and `script_import` exchange whole screenplays. Export returns the
+  path it wrote. Import takes the file's name and text, never a path.
 - The desktop builder registers the targeted screenplay impact preview command
   alongside the existing propagation review commands; no extra transport or
   automatic acceptance path is introduced.

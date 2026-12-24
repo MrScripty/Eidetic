@@ -62,7 +62,9 @@ domain model in `eidetic-core`.
 | `agent_workflow_harness.rs` | Bounded agent execution with persisted intent, terminal outcomes and cooperative cancellation. |
 | `agent_workflow_harness_tests.rs` | Provider, manifest, executor, cancellation and exact-budget lifecycle regressions against SQLite history. |
 | `agent_premise_workflow.rs` | First premise graph-context workflow slice over backend graph reads, reviewable proposals, and harness history. |
-| `export_service.rs` | Host-neutral PDF export behavior consumed by Tauri commands. |
+| `export_service.rs` | Writes the saved screenplay to the writer's downloads folder as PDF, Final Draft or Fountain without replacing an existing file. |
+| `export.rs`, `export_tests.rs` | Saved blocks as screenplay elements, and the PDF drawn from the core page layout with the bundled Courier Prime. |
+| `script_import.rs`, `script_import_tests.rs` | Bounded Final Draft and Fountain import into a new project, one clip per scene. |
 | `reference_service.rs` | Canonical reference list/upload/delete and source-bound asynchronous embedding publication. |
 | `embeddings.rs` | Transitional HTTP embedding adapter validating returned model, input index and finite nonzero vectors. |
 | `vector_store.rs` | Disposable exact-source index with publication tickets, representation-space filtering and stable ranking. |
@@ -347,6 +349,9 @@ Saved-project listings read modification metadata from project.db, so editing an
   AgentRunHistoryProjection has one definition beside its existing store and is
   re-exported by the service without changing the public API or wire shape.
 
+- Creating or importing a project never replaces an existing one. A taken name gets a
+  numbered folder.
+
 ## Revisit Triggers
 - Another persistence backend is introduced.
 - A desktop command needs behavior that is not yet backed by a service-level
@@ -458,7 +463,7 @@ for committed event order. This repairs review/projection inputs; it does not
 introduce or claim a completed undo UI, locked-subtree policy or agent write tool.
 
 History ordering relies on the current append-only SQLite event table. Broad
-save preserves history, load reopens it, and PDF export does not rebuild it.
+save preserves history, load reopens it, and export does not rebuild it.
 There is no supported history import/compaction path in the audited source.
 This is not a portable/global revision clock; future event-reinserting or
 reordering maintenance requires an explicit ordering contract before adoption.
