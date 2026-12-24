@@ -58,6 +58,7 @@ import {
   createLineKey,
   type Line,
 } from './schema.js';
+import { linesOfPassage } from './passages.js';
 import { SceneSaves, blocksOf, isGenerated, type SaveStatus } from './sceneSaves.js';
 import { sceneOrder, scriptScenes, type ScriptSceneClip } from './scriptScenes.js';
 import { suggestionsFor, type Suggestions } from './suggestions.js';
@@ -223,7 +224,7 @@ class PageSession {
   private elementsOf(block: ScriptBlockProjection): ScriptElement[] {
     const { block_kind: kind, text } = block.block;
     if (!isPassage(block)) return [{ kind, text }];
-    return this.passages.get(passageId(block)) ?? [{ kind, text }];
+    return linesOfPassage(text, this.passages.get(passageId(block)) ?? [], isGenerated(block));
   }
 
   private show(clips: ScriptSceneClip[], script: ScriptDocumentProjection): void {
@@ -879,6 +880,10 @@ function replaceDocument(state: EditorState, doc: DocNode): Transaction {
   if (line) {
     const pos = line.pos + 1 + Math.min(caret.offset, line.size);
     tr.setSelection(TextSelection.create(tr.doc, pos));
+  } else {
+    // The caret's line was replaced, so stay in its scene and not in the next one.
+    const scene = caret && findScene(tr.doc, caret.scene.nodeId);
+    if (scene) tr.setSelection(TextSelection.create(tr.doc, scene.pos + 2));
   }
   return tr;
 }

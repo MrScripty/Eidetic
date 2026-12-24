@@ -9,6 +9,7 @@ The screenplay as one document on pages: what each key does, how text is saved, 
 | `schema.ts` | The document: scenes from the timeline, each holding elements. |
 | `elements.ts` | Element names, and what Enter and Tab start after each. |
 | `commands.ts` | Editing commands that never join or remove a scene. |
+| `passages.ts` | A saved passage as the lines on the page, with every line break kept. |
 | `sceneSaves.ts` | The queue of unsaved scenes: revisions, retries, refusals, conflicts, locks and new scenes. |
 | `pageSession.svelte.ts` | The open script. It owns the document, undo history and saves, and publishes `pages` for the interface. |
 | `scriptScenes.ts` | Which clips hold screenplay, in what order, and whose words they hold. |
@@ -22,6 +23,7 @@ Screenwriters write in one continuous document. Eidetic stores a scene per timel
 ## Constraints
 - The backend owns saved text, identity, provenance and history.
 - An AI passage is one saved block that reads as several elements.
+- A saved line may hold line breaks that its element would not have.
 - A save can fail, be refused, or finish without its answer arriving.
 
 ## Decision
@@ -37,6 +39,7 @@ Edit one ProseMirror document. Hold saved identity beside it, by line key, never
 - Text that changed elsewhere never replaces unsaved text. The writer chooses.
 - Scenes belong to the timeline. Deleting, joining and pasting text cannot remove one.
 - A new scene stays on screen until its clip has reached the timeline, and it is saved in one command with the text that moved out of its source.
+- Saved text comes back exactly as it was typed, line breaks included. A line break is not accepted on a line without words, because it could not be kept.
 - Locked text cannot be edited, replaced or moved into another scene.
 - Page breaks come from the backend layout. This module only places them.
 - Undo covers words. A clip that was created stays on the timeline.

@@ -161,6 +161,8 @@ export function lineBreak(): Command {
   return (state, dispatch) => {
     const tr = state.tr;
     if (!state.selection.empty) deleteWithinScenes(tr);
+    // A line without words is not saved, so it takes no break.
+    if (tr.selection.$from.parent.textContent.trim() === '') return true;
     dispatch?.(tr.insertText('\n').scrollIntoView());
     return true;
   };

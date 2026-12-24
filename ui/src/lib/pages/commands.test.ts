@@ -8,6 +8,7 @@ import {
   divideScene,
   enter,
   headingAsTyped,
+  lineBreak,
   nextUnwrittenScene,
   setElement,
   tab,
@@ -222,4 +223,10 @@ describe('suggestions', () => {
     ).toEqual(['HARBOUR WALL', 'HARBOUR OFFICE']);
     expect(suggest(['scene_heading', 'INT. HARBOUR OFFICE - n|'])).toEqual(['NIGHT']);
   });
+});
+
+it('breaks a line that has words, and takes no break it could not save', () => {
+  expect(read(run(script([['action', 'Rain.|']]), lineBreak()))).toEqual([[['action', 'Rain.\n']]]);
+  const empty = script([['action', '|']]);
+  expect(run(empty, lineBreak())).toBe(empty);
 });
