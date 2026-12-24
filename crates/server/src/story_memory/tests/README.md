@@ -11,6 +11,7 @@ Tests of story memory against real SQLite files.
 | `writes.rs` | Writer precedence, questions, replay, stale writes and affected scenes. |
 | `brief.rs` | Brief contents, labels and size. |
 | `tools.rs` | Tool replies, lenient arguments and what each error tells the model. |
+| `mcp.rs` | Conversations with clients of both protocol forms. |
 | `migration.rs` | Projects from before story memory. |
 | `scale.rs` | 500 scenes and 5,000 facts, and the query plans behind them. |
 

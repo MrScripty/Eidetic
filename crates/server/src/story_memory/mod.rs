@@ -1,6 +1,7 @@
 //! What the story has settled, as each scene begins, for agents and the writer.
 mod brief;
 mod facts;
+pub mod mcp;
 mod names;
 mod order;
 mod read;

@@ -17,6 +17,7 @@ the MCP server all read and write it through this module.
 | `render.rs` | Facts as short plain lines. |
 | `tools.rs` | The tools a model sees, with lenient arguments and errors it can act on. |
 | `service.rs` | The same operations for the open project in the app. |
+| `mcp.rs` | The same tools for outside agents, over MCP. The program is `crates/server/mcp/main.rs`. |
 | `tests/` | Rules, writes, briefs, tools, migration and a 500-scene story. |
 
 ## Problem
@@ -45,8 +46,8 @@ writer's fact is kept as a question and is not used until the writer accepts it.
 
 ## Alternatives Rejected
 - Walking the graph with tools: models lose their place and mix up times.
-- A temporary table of scene order: creating it made SQLite prepare every query
-  again. Joining scene order as a list made it scan all scenes for each fact.
+- Joining scene order to each fact: SQLite scanned all scenes for every fact, and
+  a brief took over half a second at 500 scenes in a debug build.
 - Keeping "is current" on each row: moving one scene would rewrite many rows.
 
 ## Invariants
@@ -81,9 +82,17 @@ let mut tools = StoryTools::open(&project, StoryTool::PLANNERS, run_id)?;
 let reply = tools.call("look_up", &json!({"about": ["Mara"], "scene": "S12"}));
 ```
 
+```bash
+cargo run -p eidetic-server --bin eidetic-story-mcp -- "My Story.db"
+```
+
 ## API Consumer Contract
 - `service` functions act on the open project and announce changes with
   `BibleChanged`. No Tauri command exposes them yet.
 - `StoryTools` opens the file itself. Without a writing tool it opens read-only.
+- The MCP server is safe beside the open app, because SQLite gives each read one
+  snapshot. It only reads unless given `--allow-writes`. The app gets no notice
+  of outside writes, so its view stays old until it reads the facts again.
+- MCP support is written by hand: five methods did not justify a dependency.
 - Save As copies neither the bible nor these facts, which is how it treated the
   bible before.

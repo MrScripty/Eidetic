@@ -25,3 +25,7 @@ genpdf = { workspace = true }
 rusqlite = { workspace = true }
 yrs = { workspace = true }
 pumas-library = { workspace = true }
+
+[[bin]]
+name = "eidetic-story-mcp"
+path = "mcp/main.rs"

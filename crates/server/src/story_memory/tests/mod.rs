@@ -1,4 +1,5 @@
 mod brief;
+mod mcp;
 mod migration;
 mod reads;
 mod scale;
