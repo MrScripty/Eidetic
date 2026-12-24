@@ -83,7 +83,7 @@ async fn a_project_saved_before_story_memory_opens_and_is_updated_by_its_next_sa
         "DROP TRIGGER story_scene_number_on_insert; DROP TRIGGER story_scene_number_on_level;
          DROP TRIGGER story_script_on_insert; DROP TRIGGER story_script_on_text;
          DROP TRIGGER story_script_on_delete; DROP TABLE story_scene_receipts;
-         DROP TABLE story_facts; DROP TABLE story_scenes; DROP TABLE story_script_fts;
+         DROP TABLE story_fact_statements; DROP TABLE story_facts; DROP TABLE story_scenes; DROP TABLE story_script_fts;
          DROP TABLE story_script_rows;",
     )
     .unwrap();
@@ -142,4 +142,24 @@ async fn a_project_saved_before_story_memory_opens_and_is_updated_by_its_next_sa
         )
         .unwrap();
     assert_eq!(kept, 2);
+}
+
+/// Statements came later than the other tables.
+#[test]
+fn a_project_with_story_memory_gains_the_table_of_statements() {
+    let mut story = Story::new(2);
+    let kept = story.set(Ai, draft("mara", Kind::Health, "cut hand", 1));
+    story
+        .conn
+        .execute_batch("DROP TABLE story_fact_statements")
+        .unwrap();
+    super::super::create_schema(&story.conn).unwrap();
+    let statements: i64 = story
+        .conn
+        .query_row("SELECT count(*) FROM story_fact_statements", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(statements, 0);
+    assert_eq!(story.by_number(kept).source, Ai);
 }

@@ -39,8 +39,12 @@ pub enum FactOutcome {
 }
 
 impl FactOutcome {
-    fn stored(&self) -> bool {
-        matches!(self, Self::Saved { .. } | Self::AskedWriter { .. })
+    /// Whether this change stored it, and did not only find it there already.
+    pub(super) fn stored_by(&self, event: ChangeEventId) -> bool {
+        match self {
+            Self::Saved { fact, .. } | Self::AskedWriter { fact, .. } => fact.event_id == event,
+            Self::AlreadyKnown { .. } | Self::Refused { .. } => false,
+        }
     }
 }
 
@@ -109,7 +113,7 @@ pub(crate) fn record_facts(
             let outcome = decide(tx, &order, &new, read, &event, index)?;
             outcomes.push(outcome);
         }
-        if outcomes.iter().any(FactOutcome::stored) {
+        if outcomes.iter().any(|outcome| outcome.stored_by(event.id)) {
             Ok(())
         } else {
             // Roll back: a batch that changes nothing leaves no history.
@@ -128,7 +132,7 @@ pub(crate) fn record_facts(
         Ok(outcome) => Ok((outcome, outcomes)),
         Err(_)
             if outcomes.len() == payload.facts.len()
-                && !outcomes.iter().any(FactOutcome::stored) =>
+                && !outcomes.iter().any(|outcome| outcome.stored_by(event.id)) =>
         {
             Ok((RecordChangeOutcome::AlreadyRecorded, outcomes))
         }
@@ -156,20 +160,20 @@ fn replayed(conn: &Connection, id: &str) -> Result<FactOutcome, HistoryStoreErro
     })
 }
 
-fn fact_id(command: CommandId, index: usize) -> String {
+pub(super) fn fact_id(command: CommandId, index: usize) -> String {
     derived_command_uuid(command, format!("story-fact-{index}").as_bytes()).to_string()
 }
 
-struct NewFact<'a> {
-    id: String,
-    draft: &'a StoryFactDraft,
-    source: StoryFactSource,
-    origin: Option<&'a StoryFactOrigin>,
-    replaces: Option<u32>,
+pub(super) struct NewFact<'a> {
+    pub id: String,
+    pub draft: &'a StoryFactDraft,
+    pub source: StoryFactSource,
+    pub origin: Option<&'a StoryFactOrigin>,
+    pub replaces: Option<u32>,
 }
 
 impl NewFact<'_> {
-    fn parts(&self) -> AddressParts<'_> {
+    pub(super) fn parts(&self) -> AddressParts<'_> {
         AddressParts {
             fact_id: &self.id,
             subject: self.draft.subject.as_str(),
@@ -192,7 +196,7 @@ struct Span {
     after: usize,
 }
 
-fn decide(
+pub(super) fn decide(
     tx: &Transaction<'_>,
     order: &StoryOrder,
     new: &NewFact<'_>,
@@ -218,6 +222,17 @@ fn decide(
                     fact_line(&changed),
                     changed.subject.name
                 ),
+            });
+        }
+    }
+
+    if let (StoryFactKind::Event, Some(scene), false) = (new.draft.kind, span.from, by_writer) {
+        if let Some(same) = facts::starting_in(tx, scene)?
+            .into_iter()
+            .find(|fact| fact.kind == StoryFactKind::Event && says_the_same(fact, new.draft))
+        {
+            return Ok(FactOutcome::AlreadyKnown {
+                fact: Box::new(same),
             });
         }
     }
@@ -254,6 +269,15 @@ fn decide(
             same_moment || facts::firm(fact)
         }
     });
+
+    if let (Some(against), false) = (against, by_writer) {
+        if let Some(fact) = asked_before(tx, new.draft, &own_address, against.number)? {
+            return Ok(FactOutcome::AskedWriter {
+                fact: Box::new(fact),
+                against: Box::new(against.clone()),
+            });
+        }
+    }
 
     let status = match against {
         Some(_) => StoryFactStatus::Question,
@@ -293,6 +317,28 @@ fn decide(
     })
 }
 
+/// The same question about the same fact, still open or already turned down.
+/// Asking again each time a scene is rewritten would wear the writer out.
+pub(super) fn asked_before(
+    tx: &Connection,
+    draft: &StoryFactDraft,
+    address: &str,
+    against: u32,
+) -> Result<Option<Fact>, HistoryStoreError> {
+    let asked = facts::list(
+        tx,
+        "f.disputes = ?1 AND (f.status = 'question' OR (f.status = 'retired' AND EXISTS (
+            SELECT 1 FROM change_events e JOIN commands c ON c.id = e.command_id
+            WHERE e.id = f.updated_event_id
+              AND c.payload_type = 'story_memory.answer_question')))
+         ORDER BY f.number DESC",
+        against,
+    )?;
+    Ok(asked
+        .into_iter()
+        .find(|fact| fact.address == address && says_the_same(fact, draft)))
+}
+
 /// Goals and ties between two people can both hold at once, so an old one is
 /// shown to the caller instead of being ended for them.
 fn beside(
@@ -318,7 +364,7 @@ fn beside(
     Ok(facts)
 }
 
-fn says_the_same(fact: &Fact, draft: &StoryFactDraft) -> bool {
+pub(super) fn says_the_same(fact: &Fact, draft: &StoryFactDraft) -> bool {
     fact.subject.node_id == draft.subject.as_str()
         && fact.negated == draft.negated
         && fact.object.as_ref().map(|object| object.node_id.as_str())
@@ -561,9 +607,37 @@ fn not_a_lasting_fact(draft: &StoryFactDraft) -> Option<String> {
     })
 }
 
-fn stored(tx: &Connection, number: u32) -> Result<Fact, HistoryStoreError> {
+pub(super) fn stored(tx: &Connection, number: u32) -> Result<Fact, HistoryStoreError> {
     facts::by_number(tx, number)?
         .ok_or_else(|| HistoryStoreError::InvalidValue(format!("story fact F{number} is missing")))
+}
+
+/// Store a fact as a question about another one, whoever that one is from.
+pub(super) fn insert_question(
+    tx: &Transaction<'_>,
+    order: &StoryOrder,
+    new: &NewFact<'_>,
+    against: u32,
+    event: &ChangeEvent,
+    index: usize,
+) -> Result<(), HistoryStoreError> {
+    let span = check(tx, order, new)?.map_err(HistoryStoreError::InvalidValue)?;
+    if stored(tx, against)?.status != StoryFactStatus::Current {
+        return Err(HistoryStoreError::InvalidValue(format!(
+            "F{against} changed since it was read"
+        )));
+    }
+    insert(
+        tx,
+        new,
+        &span,
+        &address(&new.parts()),
+        StoryFactStatus::Question,
+        Some(against),
+        event,
+        index,
+    )?;
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -804,7 +878,7 @@ fn expect_unchanged(
 }
 
 /// `accepted_order` marks an accepted question, which becomes the writer's own.
-fn set_status(
+pub(super) fn set_status(
     tx: &Transaction<'_>,
     fact: &Fact,
     status: StoryFactStatus,

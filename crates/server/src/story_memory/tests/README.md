@@ -13,6 +13,7 @@ Tests of story memory against real SQLite files.
 | `tools.rs` | Tool replies, lenient arguments and what each error tells the model. |
 | `service.rs` | The app's own calls, and what waits for the writer. |
 | `mcp.rs` | Conversations with clients of both protocol forms. |
+| `contradictions.rs` | Which plain statements become questions, and which are left alone. |
 | `migration.rs` | Projects from before story memory. |
 | `scale.rs` | 500 scenes and 5,000 facts, and the query plans behind them. |
 

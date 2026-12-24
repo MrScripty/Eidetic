@@ -419,6 +419,20 @@ pub(crate) fn questions(conn: &Connection) -> Result<Vec<Fact>, HistoryStoreErro
     )
 }
 
+/// The AI's facts, true or undecided, that a scene's or beat's saved text states.
+pub(crate) fn stated_by(conn: &Connection, node_id: &str) -> Result<Vec<Fact>, HistoryStoreError> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM story_fact_statements t
+         JOIN story_facts f ON f.number = t.fact {NAMES}
+         WHERE t.node_id = ?1 AND f.source = 'ai' AND f.status <> 'retired'
+         ORDER BY f.number"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    Ok(statement
+        .query_map([node_id], row_to_fact)?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
 /// Every current or named fact at an address, for comparing whole histories.
 pub(crate) fn history_at(
     conn: &Connection,

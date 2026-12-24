@@ -103,6 +103,20 @@ CREATE TABLE IF NOT EXISTS story_scene_receipts (
 CREATE INDEX IF NOT EXISTS idx_story_scene_receipts_fact ON story_scene_receipts(fact, scene);
 "#;
 
+/// Added after the tables above, so projects that have those still need it.
+/// A fact's `stated_scene` names one scene; this lists every generated scene or
+/// beat whose saved text states it, so writing one again can tell what it alone
+/// was responsible for.
+const STATEMENTS_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS story_fact_statements (
+    node_id  TEXT NOT NULL,
+    fact     INTEGER NOT NULL REFERENCES story_facts(number),
+    event_id TEXT NOT NULL REFERENCES change_events(id),
+    PRIMARY KEY (node_id, fact)
+);
+CREATE INDEX IF NOT EXISTS idx_story_fact_statements_fact ON story_fact_statements(fact, node_id);
+"#;
+
 // Existing scenes are numbered in screen order, once, when the tables are made.
 const BACKFILL_SQL: &str = r#"
 INSERT INTO story_scenes (node_id)
@@ -118,10 +132,13 @@ INSERT INTO story_script_fts (rowid, text)
 /// Whether this project already has story memory. A read-only caller checks
 /// this instead of creating anything.
 pub(crate) fn exists(conn: &Connection) -> Result<bool, HistoryStoreError> {
+    has_table(conn, "story_scene_receipts")
+}
+
+fn has_table(conn: &Connection, name: &str) -> Result<bool, HistoryStoreError> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master
-         WHERE type = 'table' AND name = 'story_scene_receipts')",
-        [],
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
         |row| row.get(0),
     )?)
 }
@@ -130,13 +147,16 @@ pub(crate) fn exists(conn: &Connection) -> Result<bool, HistoryStoreError> {
 /// before story memory get it the first time they are saved or written to.
 pub(crate) fn create_schema(conn: &Connection) -> Result<(), HistoryStoreError> {
     if exists(conn)? {
+        if !has_table(conn, "story_fact_statements")? {
+            conn.execute_batch(STATEMENTS_SQL)?;
+        }
         return Ok(());
     }
     crate::bible_graph_store::create_schema(conn)?;
     crate::timeline_node_store::create_schema(conn)?;
     crate::script_store::create_schema(conn)?;
     crate::context_influence_store::create_schema(conn)?;
-    let statements = format!("{TABLES_SQL}{BACKFILL_SQL}");
+    let statements = format!("{TABLES_SQL}{STATEMENTS_SQL}{BACKFILL_SQL}");
     if conn.is_autocommit() {
         let tx =
             rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
