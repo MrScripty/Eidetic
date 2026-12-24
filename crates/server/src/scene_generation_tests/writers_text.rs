@@ -182,3 +182,105 @@ async fn a_writers_line_against_a_known_fact_becomes_a_question_without_a_model_
     world.generate(3).await.unwrap();
     assert_eq!(world.facts().len(), 4);
 }
+
+/// Save a scene as the page editor does: every element of it, in one command.
+async fn save_page(world: &World, elements: &[(ScriptBlockKind, &str)]) {
+    let saved = world.blocks(1);
+    let mut unclaimed = saved.clone();
+    let blocks = elements
+        .iter()
+        .map(|(kind, text)| SceneBlockDraft {
+            block_id: unclaimed
+                .iter()
+                .position(|block| block.block.text == *text)
+                .map(|index| unclaimed.remove(index).block.id),
+            block_kind: kind.clone(),
+            text: (*text).into(),
+        })
+        .collect();
+    crate::script_scene_service::revise_scene(
+        &world.state,
+        CommandEnvelope::new(ReviseSceneCommand {
+            document_id: ScriptDocumentId::new("script.document.main").unwrap(),
+            source_node_id: world.scenes[0],
+            expected_blocks: saved
+                .iter()
+                .map(|block| SceneBlockRef {
+                    block_id: block.block.id.clone(),
+                    revision_event_id: block.revision_event_id.unwrap(),
+                })
+                .collect(),
+            blocks,
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+/// The loop the app is for: jot a line, let the AI write the rest, change one
+/// of its lines on the page, and have the rest written again.
+#[tokio::test]
+async fn a_jotted_line_and_an_edited_ai_line_survive_the_page_and_the_next_draft() {
+    use ScriptBlockKind::{Action, Character, Dialogue, SceneHeading};
+    const HEADING: &str = "INT. OLD PIER - NIGHT";
+    const JOTTED: &str = "Mara drops the key in the water.";
+    let mut world = harbour(&[""]).await;
+    save_page(&world, &[(SceneHeading, HEADING), (Action, JOTTED)]).await;
+
+    let model = Model::serve(
+        &world,
+        [],
+        &[&gaps(&[
+            "",
+            "The lamp gutters.\n\nJONAS\nYou came back.",
+            "It sinks.",
+        ])],
+    );
+    world.generate(1).await.unwrap();
+    assert_eq!(writers_words(&world), [HEADING, JOTTED]);
+
+    save_page(
+        &world,
+        &[
+            (SceneHeading, HEADING),
+            (Action, "The lamp gutters."),
+            (Character, "JONAS"),
+            (Dialogue, "You came back late."),
+            (Action, JOTTED),
+            (Action, "It sinks."),
+        ],
+    )
+    .await;
+    let kept = [HEADING, "You came back late.", JOTTED];
+    assert_eq!(writers_words(&world), kept);
+
+    model.add(
+        [],
+        &[&gaps(&["", "Rain.\n\nJONAS", "Jonas dives.", "Bubbles."])],
+    );
+    world.generate(1).await.unwrap();
+    assert_eq!(writers_words(&world), kept);
+    let text = world.text(1);
+    let at = |words: &str| {
+        text.find(words)
+            .unwrap_or_else(|| panic!("{words}\n{text}"))
+    };
+    let order = [
+        HEADING,
+        "Rain.",
+        kept[1],
+        "Jonas dives.",
+        JOTTED,
+        "Bubbles.",
+    ]
+    .map(at);
+    assert!(order.is_sorted(), "{text}");
+    assert!(!text.contains("gutters") && !text.contains("It sinks"));
+    let kinds: Vec<_> = world
+        .blocks(1)
+        .into_iter()
+        .filter(|block| kept.contains(&block.block.text.as_str()))
+        .map(|block| block.block.block_kind)
+        .collect();
+    assert_eq!(kinds, [SceneHeading, Dialogue, Action]);
+}
