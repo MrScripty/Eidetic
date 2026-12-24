@@ -134,3 +134,30 @@ fn future_assertion_does_not_hide_an_existing_baseline() {
     assert!(resolved.snapshots.is_empty());
     assert!(resolved.unresolved_fields.is_empty());
 }
+
+#[test]
+fn unknown_story_time_returns_the_baseline_and_says_the_field_varies() {
+    let baseline = AiBibleContextField {
+        part_key: BibleGraphPartKey::new("profile").unwrap(),
+        part_name: "Profile".into(),
+        field_key: BibleGraphFieldKey::new("weather").unwrap(),
+        value: FieldValue::Text("dry".into()),
+    };
+    let resolved = resolve_fields(
+        vec![baseline.clone()],
+        vec![
+            snapshot("rain", 100, "weather", Some("rain")),
+            snapshot("door", 100, "door", Some("open")),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(resolved.fields, vec![baseline]);
+    assert!(resolved.snapshots.is_empty());
+    let unresolved: Vec<_> = resolved
+        .unresolved_fields
+        .iter()
+        .map(|field| field.field_key.as_str())
+        .collect();
+    assert_eq!(unresolved, ["door", "weather"]);
+}

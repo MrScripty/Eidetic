@@ -14,11 +14,16 @@ domain model in `eidetic-core`.
 | `persistence.rs` | SQLite project persistence and project listing. |
 | `project_service.rs` | Host-neutral project lifecycle, with outgoing document persistence and committed source snapshots for Save As. |
 | `ai_service.rs` | Host-neutral AI status, config, context-preview, and child-plan generation behavior consumed by Tauri commands. |
-| `context_stack_projection.rs` | Shared timeline/agent read of exact saved screenplay, recorded summaries and revision clock in one snapshot. |
+| `context_stack_projection.rs` | Timeline read of exact saved screenplay, recorded summaries and revision clock in one snapshot. |
 | `context_stack_projection_tests.rs` | Bounded evidence, read-only preservation, context/text ABA versioning, known empty, WAL snapshot and explicit targeted acceptance. |
-| `agent_screenplay_context_tests.rs` | Actual structured tool loop with explicitly synthetic provider, exact manual receipts, preserved historical results and missing-target failure. |
 | `ai_script_context.rs` | Canonical screenplay evidence for shared preview/generation context, carrying exact block and segment write identities. |
-| `script_generation_target.rs` | Canonical generation target receipts and transaction-local node/output revision and manual-content validation. |
+| `script_generation_target.rs` | Canonical generation target receipts and transaction-local node, scene-block and lock revision validation. |
+| `script_scene_layout.rs` | Reads a target scene as the writer's passages with gaps between them, and assembles AI gap text around them. |
+| `script_scene_layout_tests.rs` | Placement, in-place edits, draft replacement, locks and exhaustive small-scene preservation regressions. |
+| `script_gap_output.rs` | Gap prompt and answer format: strict parsing, repeated-passage refusal, retry wording and live preview. |
+| `script_gap_output_tests.rs` | Prompt order, truncated/reordered/unlabelled answers, repeated passages and preview regressions. |
+| `script_span_ownership.rs` | Who wrote each byte of a block, line-level ownership after an edit, and guarded span writes. |
+| `script_span_ownership_tests.rs` | Changed, inserted, deleted, locked, overlapping and non-ASCII line ownership regressions. |
 | `script_generation_target_tests.rs` | Target/output ABA, retime/delete/locks, manual append, forged custody, rollback and replay regressions. |
 | `canonical_generation_service_tests.rs` | Public create/select/generate and paused synthetic HTTP regressions with an actually stale mirror; delayed scene/manual changes preserve text/history. |
 | `script_context_scope.rs` | Complete continuity-window capture in existing generation/proposal history, derived entering/leaving/order causes and append-only placement guards. |
@@ -49,6 +54,8 @@ domain model in `eidetic-core`.
 | `script_block_edit.rs` | Manual text and optional type edits with expected-revision and transaction-local lock validation; type-only writes preserve spans/provenance and placement. |
 | `script_block_edit_tests.rs` | Save/reopen/history/context, stale/ABA refusal, lock refusal including locks added after a comparison read, and bounded continuity source regressions. |
 | `manual_script_workflow_tests.rs` | Native AppState preview and shared generation-admission regression with a deliberately stale project mirror and no provider call. |
+| `agent_loop/` | Runs a model with tools: native or JSON calls, errors it can recover from, limits, stopping and a trace. |
+| `story_memory/` | Story facts by scene, scene briefs, and the tools agents use to read and record them. |
 | `ai_temporal_context.rs` | Deterministic per-field fictional-time resolution before prompt construction; excludes future assertions and rejects same-time conflicts. |
 | `ai_temporal_context_tests.rs` | Sparse inheritance, ordering, conflict, duplicate and cleared-value temporal regressions. |
 | `ai_generation_service.rs` | Host-neutral streaming script generation and batch generation orchestration consumed by Tauri commands. |
@@ -58,10 +65,6 @@ domain model in `eidetic-core`.
 | `affect_service.rs` | Host-neutral affect command/projection behavior over backend-owned affect storage. |
 | `model_service.rs` | Host-neutral Pumas model-list behavior consumed by Tauri commands. |
 | `model_endpoint_resolver.rs` | Backend-owned llama.cpp OpenAI endpoint policy and Pumas runtime-profile resolution for live provider workflows. |
-| `agent_structured_tool_provider.rs` | Provider-independent structured JSON tool loop for text-only model providers. |
-| `agent_workflow_harness.rs` | Bounded agent execution with persisted intent, terminal outcomes and cooperative cancellation. |
-| `agent_workflow_harness_tests.rs` | Provider, manifest, executor, cancellation and exact-budget lifecycle regressions against SQLite history. |
-| `agent_premise_workflow.rs` | First premise graph-context workflow slice over backend graph reads, reviewable proposals, and harness history. |
 | `export_service.rs` | Writes the saved screenplay to the writer's downloads folder as PDF, Final Draft or Fountain without replacing an existing file. |
 | `export.rs`, `export_tests.rs` | Saved blocks as screenplay elements, and the PDF drawn from the core page layout with the bundled Courier Prime. |
 | `script_import.rs`, `script_import_tests.rs` | Bounded Final Draft and Fountain import into a new project, one clip per scene. |
@@ -250,7 +253,8 @@ Saved-project listings read modification metadata from project.db, so editing an
 - Review impact preserves authored text, locks, canonical segment status and
   explicit proposal acceptance. It neither infers semantic relationships beyond
   actual supplied screenplay context nor recursively marks unrelated segments.
-- Manual script edits change only canonical block text and its user-edited span.
+- Manual script edits change only canonical block text and the ownership of changed
+  lines, which become user-edited. Unchanged lines keep their span and provenance.
   Clients supply an expected block write-event identity; the transaction checks
   it and current locks before mutation. Failure rolls back command/history rows.
   Replay preserves intervening edits. Document/segment metadata stays backend-owned.
@@ -282,7 +286,8 @@ Saved-project listings read modification metadata from project.db, so editing an
   not prune the registry.
 - Create/load flush the outgoing session directly before replacing its document.
   Save As flushes/reloads the source database, preserving committed timeline/arcs
-  over its stale mirror, and copies that snapshot with the current document blob.
+  over its stale mirror, then copies the whole file with SQLite's backup: bible,
+  story facts, script and history included. A failed copy leaves no file.
   Serialization/write/read failures prevent active-session publication. Autosave
   skips writes when serialization fails, preserving the last stored document.
   Save compares the active owner's freshly validated canonical identity with
@@ -317,8 +322,9 @@ Saved-project listings read modification metadata from project.db, so editing an
 - Generation and preview accept an optional explicit fictional `story_time_ms`.
   Snapshot fields resolve independently at or before it. Conflicting values at
   the latest effective timestamp stop context construction. A cleared value is
-  withheld as unknown until a later assertion. With no time scope, every field
-  that has timed assertions is withheld, including its otherwise untimed default.
+  withheld as unknown until a later assertion. With no time scope, a field keeps
+  its untimed baseline and is also listed as varying, so adding a timed value
+  never hides the baseline. A timed field without a baseline stays unknown.
   These read-side rules do not rewrite canonical facts or edit history. Batch
   generation still has no clip-specific world-time mapping and withholds timed
   fields; a shared parent time is not silently assigned to child scenes.
@@ -332,25 +338,17 @@ Saved-project listings read modification metadata from project.db, so editing an
   Only successful EOF with nonempty text can reach the success path. Successful
   empty EOF remains the distinct "AI produced no output" outcome. This does not
   qualify project-switch custody, successful persistence atomicity or live models.
-- Agent intent is recorded before tool execution. Failed or cancelled runs have
-  terminal history; failures never trigger automatic tool retries. Cooperative
-  cancellation does not roll back commands already committed. If persistence
-  itself fails at a terminal call, result or run write, the harness preserves the
-  typed execution outcome alongside the persistence error. A cancelled execution
-  stays Cancelled when its run can still be recorded; it does not become Failed
-  because a call/result write failed. No failed persistence write is retried.
 - New backend behavior must be added behind service APIs before being exposed
   through Tauri adapters.
 - Saved project compatibility is preserved across persistence changes.
 - Realtime document state and structural project state stay synchronized on load/save boundaries.
 
-- Timeline and agent context-stack consumers share context_stack_projection.rs:
+- The timeline reads its context stack through context_stack_projection.rs:
   canonical node hierarchy, latest recorded summaries, existing bounded screenplay
   selection and relevant revision clock are read in one SQLite snapshot. Reads
-  never rewrite authored content or summaries. Agent graph-context manifests expose
-  the existing read_context_stack tool; persisted results retain actual evidence.
-  AgentRunHistoryProjection has one definition beside its existing store and is
-  re-exported by the service without changing the public API or wire shape.
+  never rewrite authored content or summaries.
+- Earlier versions could save agent runs, tool calls and graph proposals. Nothing
+  writes them now. Their tables stay in old projects and their history still reads.
 
 - A scene save names every saved block it was based on. A different block, revision or
   order refuses the whole save, so a stale page never overwrites newer text.
@@ -370,10 +368,15 @@ Saved-project listings read modification metadata from project.db, so editing an
 
 ## Dependencies
 **Internal:** `eidetic-core`, `project_service.rs`, `command_service.rs`, `projection_service.rs`, `ai_backends/`, `sqlite.rs`, `history_store.rs`, `bible_graph_schema.rs`, `bible_graph_store.rs`, `bible_graph_field_store.rs`, `bible_graph_edge_store.rs`, `bible_graph_command.rs`, `object_field_command.rs`, `revision_projection.rs`.
-**External:** `tokio`, `rusqlite`, `yrs`, `reqwest`.
+**External:** `tokio`, `rusqlite`, `yrs`, `reqwest`, `pumas-library`.
+
+`pumas-library` comes from a Pumas release tag. Both crates link one SQLite, so
+the `rusqlite` version follows the one that release uses; see
+`docs/dependency-governance.md`.
 
 ## Related ADRs
 - `ADR-001` decomposition baseline for oversized server modules.
+- `ADR-003` the writer's text in scene generation.
 
 ## Usage Examples
 ```rust
@@ -523,8 +526,12 @@ Creation and completion use canonical SQLite; the legacy project mirror is never
 required to contain a newly created scene. Generation captures a target receipt
 alongside its context read, using existing timeline and screenplay revision IDs.
 Completion validates existence, notes, placement, locks and target/output revisions
-inside the existing generation history transaction. User-edited generated output
-requires a reviewed replacement; independent manual blocks remain exact. Node
+inside the existing generation history transaction. The receipt covers every block of
+the target scene and its locks. Generation writes around text the writer owns and
+replaces only AI text (see `ADR-003`); the writer's blocks and spans remain exact.
+An answer that breaks the gap format is requested once more, then refused with
+nothing saved. Contradictions in the writer's text are not detected yet; that check
+belongs in `admit_generation`, before any provider request. Node
 HasContent commits with successful screenplay output, never before it. A late
 target edit/ABA/delete or manual write refuses replacement and rolls back generation
 history. External model I/O holds no session gate; final persistence checks the
@@ -610,8 +617,7 @@ and the projection clock within one SQLite read snapshot. Snapshot metadata and
 assertion writes retain separate clocks; unknown fictional time withholds timed
 values and conflicts refuse the read. Whole field records may be omitted to fit
 32 KiB; oversized identity/path evidence refuses instead of cutting qualifiers.
-`bible_recall_service.rs` and `ReadBibleRecall` expose this same read to desktop
-and scoped agent workflows without changing generation context, canonical text,
+`bible_recall_service.rs` exposes this same read to the desktop without changing generation context, canonical text,
 proposals or semantic dependencies. Regression fixtures cover >205 entities,
 typed direction/cycles/bounds, temporal source custody, deletion and WAL atomicity.
 The temporal resolver additionally returns the exact selected assertion identity;

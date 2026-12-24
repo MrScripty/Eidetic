@@ -102,6 +102,21 @@ pub(crate) fn upsert_block_in_transaction(
     Ok(())
 }
 
+/// Position blocks as listed. Order is segment membership, so the blocks' own
+/// write identities do not change.
+pub(crate) fn set_block_order_in_transaction(
+    tx: &Transaction<'_>,
+    order: &[ScriptBlockId],
+) -> Result<(), HistoryStoreError> {
+    for (position, id) in order.iter().enumerate() {
+        tx.execute(
+            "UPDATE script_blocks SET sort_order = ?1 WHERE id = ?2",
+            params![position as i64, id.as_str()],
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn upsert_span_in_transaction(
     tx: &Transaction<'_>,
     span: &ScriptSpan,
@@ -312,7 +327,8 @@ fn load_segments(
     Ok(segments)
 }
 
-fn load_blocks(
+/// Live blocks of one segment in script order.
+pub(crate) fn load_blocks(
     conn: &Connection,
     segment_id: &ScriptSegmentId,
 ) -> Result<Vec<ScriptBlockProjection>, HistoryStoreError> {
@@ -341,7 +357,7 @@ fn load_blocks(
     Ok(blocks)
 }
 
-fn load_spans(
+pub(crate) fn load_spans(
     conn: &Connection,
     block_id: &ScriptBlockId,
 ) -> Result<Vec<ScriptSpan>, HistoryStoreError> {
@@ -360,7 +376,7 @@ fn load_spans(
     Ok(spans)
 }
 
-fn load_locks_for_block(
+pub(crate) fn load_locks_for_block(
     conn: &Connection,
     block_id: &ScriptBlockId,
 ) -> Result<Vec<ScriptLock>, HistoryStoreError> {

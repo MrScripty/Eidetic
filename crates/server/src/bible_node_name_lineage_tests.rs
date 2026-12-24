@@ -46,6 +46,7 @@ fn generate(
     script_document_command::apply_generated_script_block(
         conn,
         &CommandEnvelope::new(GenerateScriptBlockCommand {
+            gap_texts: None,
             arc_description_applicability: None,
             timeline_title_inputs: None,
             ancestor_notes_inputs: None,

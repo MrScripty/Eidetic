@@ -155,11 +155,11 @@ pub async fn save_project(
         {
             return Err(BackendError::conflict("Save As destination already exists"));
         }
-        let (project, source_path, ydoc_state) = persist_active_project(state)
+        let (project, source_path, _) = persist_active_project(state)
             .await?
             .ok_or_else(BackendError::no_project)?;
         if path != source_path {
-            persistence::save_project(&project, &path, Some(ydoc_state))
+            persistence::copy_project(&source_path, &path)
                 .await
                 .map_err(BackendError::internal)?;
         }

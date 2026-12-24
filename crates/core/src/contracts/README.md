@@ -7,17 +7,17 @@ This directory defines host-agnostic command, event, revision, and projection co
 | File/Folder | Description |
 |-------------|-------------|
 | `mod.rs` | Public contract types, validated IDs, typed values, change history records, and projection envelopes. |
-| `agent_workflow.rs` | Backend-owned agent workflow, scoped tool manifest, tool request/result, budget, run, and policy contracts for graph-aware harness work. |
+| `agent_workflow.rs` | The id of the workflow that produced a stored value. |
 | `ai_context.rs` | Generation context with explicit fictional-time scope, effective sparse snapshot facts and unresolved timed-field references. |
 | `affect.rs` | Backend-owned affect contracts for valence, arousal, mood, intensity, confidence, provenance, and scoped targets. |
 | `bible_graph.rs` | Canonical story-bible graph contracts, expected root nodes, typed graph parts/fields/edges, and node-detail projection shapes. |
 | `bible_graph_defaults.rs` | Built-in story-bible schema defaults used to project expected empty parts and fields for known graph schemas. |
 | `bible_render_graph.rs` | Disposable Bevy-facing story-bible graph projection DTOs, deterministic layout helpers, and neighborhood indexes derived from canonical graph rows. |
 | `context_influence.rs` | Timeline context stack with optional exact saved screenplay evidence and recorded evaluation/influence contracts. |
-| `graph_proposal.rs` | Generic reviewable graph proposal contracts for agent-proposed bible nodes, fields, edges, and timeline-context links. |
 | `script_scene.rs` | Whole-scene save commands: every line of a scene, the revisions it was based on, and a scene that becomes two. |
 | `script_document.rs` | Canonical script document, segment, block, span, lock, patch, projection and guarded manual edit contracts, including optional authored type and owned consumed-type receipts. |
 | `script_impact_review.rs` | Explicit targeted preview request, bounded author-selected recall identities and captured screenplay/world-context evidence for revision-bound propagation proposals. |
+| `story_memory.rs` | Story facts with where they start, stop and are stated, plus the commands that record, revise, retire and place them. |
 | `semantic_dependency.rs` | Typed semantic relationships with optional source/target revision bindings for generation lineage. |
 | `timeline_render.rs` | Timeline renderer projections, including core-derived gaps filtered by the renderer's minimum duration. |
 | `script_fact_reconciliation.rs` | Canonical saved-edit receipts and identity-only request for one consumed baseline fact proposal. |
@@ -34,7 +34,7 @@ The new architecture needs stable types for backend-owned commands, event histor
 - Canonical queryable facts must remain typed instead of hidden inside arbitrary JSON.
 
 ## Decision
-Start with small core contract modules that own IDs, object kinds, field values, generic field-update commands, graph-node create/root-initialization/field/edge/snapshot commands, script document commands, affect commands, agent workflow/tool boundary DTOs, built-in graph schema defaults, change events, object revisions, projection envelopes, and the first story-bible graph, bible render graph, and script read models. Later slices can add domain-specific command/projection payloads without changing runtime infrastructure first.
+Start with small core contract modules that own IDs, object kinds, field values, generic field-update commands, graph-node create/root-initialization/field/edge/snapshot commands, script document commands, affect commands, built-in graph schema defaults, change events, object revisions, projection envelopes, and the first story-bible graph, bible render graph, and script read models. Later slices can add domain-specific command/projection payloads without changing runtime infrastructure first.
 
 ## Alternatives Rejected
 - Defining contracts in server routes: rejected because route-owned contracts would couple persistence, UI, and Bevy to HTTP handlers.
@@ -143,7 +143,10 @@ headers and relationships are outside this field-lineage contract.
 
 Canonical generation carries optional ScriptGenerationTarget custody in the
 existing request and generation command. Timeline/output/segment revisions plus
-exact admitted notes and placement protect delayed completion and ABA; older
+exact admitted notes and placement protect delayed completion and ABA. Its optional
+`scene` lists every saved block and lock of the target and the writer's passages
+(`ScriptAnchor`), and `GenerateScriptBlockCommand.gap_texts` holds the AI text for
+the gaps around them (see `ADR-003`). Older
 serialized requests/commands omit the receipt without invented backfill. The
 backend enforces it, while canonical facts and complete-window lineage remain
 independent consumed evidence. No new persistent memory owner or dependency.
@@ -172,7 +175,7 @@ Exact timeline placement uses optional TimelineNodeRangeRead expected custody in
 typed directed paths, resolved fields with baseline/snapshot source revisions,
 unresolved timed identities and explicit omissions. Limits are eight neighbors,
 32 paths and 32 KiB; this evidence grants no generation or replacement authority.
-`ReadBibleRecall` shares that contract within existing agent graph-read budgets.
+
 
 ## Consumed arc field contracts
 

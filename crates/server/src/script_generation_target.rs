@@ -1,8 +1,9 @@
 //! Canonical generation target custody in existing command/revision history.
 use eidetic_core::contracts::*;
-use eidetic_core::timeline::node::{NodeId, StoryNode};
+use eidetic_core::timeline::node::StoryNode;
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::script_scene_layout::{self, SceneLayout};
 use crate::{history_store::HistoryStoreError, script_store, timeline_node_store};
 
 pub(crate) fn capture(
@@ -31,8 +32,9 @@ fn current(
     conn: &Connection,
     node: &StoryNode,
 ) -> Result<ScriptGenerationTarget, HistoryStoreError> {
-    let segment_id = format!("script.segment.{}", node.id.0);
-    let block_id = format!("script.block.{}.generated", node.id.0);
+    let segment_id = script_scene_layout::segment_id(node.id);
+    let block_id = script_scene_layout::generated_block_id(node.id);
+    let blocks = script_store::load_blocks(conn, &segment_id)?;
     Ok(ScriptGenerationTarget {
         arc_membership: Some(crate::timeline_arc_membership::capture(conn, node.id)?),
         node_id: node.id,
@@ -40,8 +42,9 @@ fn current(
         end_ms: node.time_range.end_ms,
         notes: node.content.notes.clone(),
         node_revision_event_id: timeline_node_store::latest_node_event(conn, node.id, None)?,
-        segment_revision_event_id: row_event(conn, "script_segments", &segment_id)?,
-        block_revision_event_id: row_event(conn, "script_blocks", &block_id)?,
+        segment_revision_event_id: row_event(conn, "script_segments", segment_id.as_str())?,
+        block_revision_event_id: row_event(conn, "script_blocks", block_id.as_str())?,
+        scene: Some(SceneLayout::read(&blocks)?.receipt()?),
     })
 }
 
@@ -71,32 +74,6 @@ fn event(value: Option<String>) -> Result<Option<ChangeEventId>, HistoryStoreErr
         .transpose()
 }
 
-fn validate_human_output(conn: &Connection, node: NodeId) -> Result<(), HistoryStoreError> {
-    if let Some(document) = script_store::load_document_projection(
-        conn,
-        &ScriptDocumentId::new("script.document.main").expect("main document id"),
-    )? {
-        let id = format!("script.block.{}.generated", node.0);
-        if document
-            .segments
-            .iter()
-            .flat_map(|segment| &segment.blocks)
-            .any(|block| {
-                block.block.id.as_str() == id
-                    && block
-                        .spans
-                        .iter()
-                        .any(|span| span.provenance == ScriptSpanProvenance::UserEdited)
-            })
-        {
-            return Err(HistoryStoreError::InvalidValue(
-                "generated screenplay was manually edited; use a reviewed update".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn validate_admission(
     conn: &Connection,
     binding: &ScriptGenerationTarget,
@@ -108,7 +85,7 @@ pub(crate) fn validate_admission(
     if node.locked || current(conn, &node)? != *binding {
         return Err(stale());
     }
-    validate_human_output(conn, binding.node_id)
+    Ok(())
 }
 
 /// Called after history inserts have acquired the writer lock, before any current
@@ -129,13 +106,29 @@ pub(crate) fn validate(
         || current(conn, &node)? != *binding
         || block.document_id.as_str() != "script.document.main"
         || block.source_node_id.as_deref() != Some(binding.node_id.0.to_string().as_str())
-        || block.segment_id.as_str() != format!("script.segment.{}", binding.node_id.0)
-        || block.block_id.as_str() != format!("script.block.{}.generated", binding.node_id.0)
+        || block.segment_id != script_scene_layout::segment_id(binding.node_id)
         || (block.segment_start_ms, block.segment_end_ms) != (binding.start_ms, binding.end_ms)
     {
         return Err(stale());
     }
-    validate_human_output(conn, binding.node_id)
+    // Gap commands are assembled around the writer's text and name whichever
+    // block they fill first. Any other command replaces the generated block
+    // outright, which is only safe where the writer owns nothing.
+    if command.gap_texts.is_none() {
+        if block.block_id != script_scene_layout::generated_block_id(binding.node_id) {
+            return Err(stale());
+        }
+        if binding
+            .scene
+            .as_ref()
+            .is_none_or(|scene| !scene.anchors.is_empty())
+        {
+            return Err(HistoryStoreError::InvalidValue(
+                "generated scene does not account for the text you wrote; nothing was saved".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn stale() -> HistoryStoreError {

@@ -31,20 +31,20 @@ def user(rows, extra=''):
 
 class CanonicalProviderTests(unittest.TestCase):
     def test_exact_section_refuses_swapped_extra_duplicate_and_obsolete_text(self):
-        expected = [row('B', driver.ANCHOR), row('A', driver.A)]
+        expected = [row('C', 'Another scene.\n'), row('A', driver.A)]
         self.assertTrue(driver.exact_context(user(expected), expected))
         for bad in [user(expected[::-1]), user(expected + [expected[0]]), user(expected + [row('old', driver.OUTPUT)]),
                     user(expected, driver.OUTPUT), user(expected, driver.ANCHOR), user(expected).replace('block.A', 'block.stale'),
                     user(expected).replace('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000009'),
-                    user(expected).replace(driver.ANCHOR, driver.ANCHOR.rstrip()), user(expected).replace(driver.NOTES, 'Old scene notes\n')]:
+                    user(expected).replace(driver.ANCHOR, driver.ANCHOR.rstrip()), user(expected + [row('B', driver.ANCHOR)]), user(expected).replace(driver.NOTES, 'Old scene notes\n')]:
             with self.subTest(bad=bad[:100]):
                 self.assertFalse(driver.exact_context(bad, expected))
 
     def test_http_admission_keeps_invalid_requests_out_of_slots_and_pauses_second_generation(self):
         provider = driver.CanonicalProvider
         provider.records.clear(); provider.delayed_seen.clear(); provider.release.clear()
-        first = [row('Bmanual', driver.ANCHOR), row('A', driver.A)]
-        second = [row('Bgenerated', driver.OUTPUT)] + first
+        first = [row('A', driver.A)]
+        second = [row('A', driver.A), row('C', 'Another scene.\n')]
         provider.expected = {'generation1': first, 'generation2': second}
         server = ThreadingHTTPServer(('127.0.0.1', 0), provider)
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True); thread.start()
@@ -54,11 +54,11 @@ class CanonicalProviderTests(unittest.TestCase):
                 {'role': 'system', 'content': 'Synthetic fixture'}, {'role': 'user', 'content': text}]}), {'Content-Type': 'application/json'})
             response = connection.getresponse(); status, body = response.status, response.read().decode(); connection.close(); return status, body
         try:
-            for bad in [user(first[::-1]), user(first + [row('old', driver.OUTPUT)]), user(first, driver.OUTPUT)]:
+            for bad in [user(second), user(first + [row('old', driver.OUTPUT)]), user(first, driver.OUTPUT)]:
                 self.assertEqual(send(bad)[0], 422)
             self.assertEqual(send(user(first), stream=False)[0], 422)
             self.assertEqual(send(user(first))[0], 200)
-            recap = f'Generate a scene recap for this screenplay beat:\n\nSCRIPT:\n{driver.OUTPUT}\n\nProduce the scene recap now. Use the exact format specified. Be concise — aim for 100-150 tokens.'
+            recap = driver.RECAP
             self.assertEqual(send(recap.replace(driver.OUTPUT, driver.HUMAN))[0], 422)
             self.assertEqual(send(recap)[0], 200)
             self.assertEqual(send(recap)[0], 422)

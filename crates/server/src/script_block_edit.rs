@@ -6,7 +6,7 @@ use rusqlite::Connection;
 
 use crate::history_store::{self, HistoryStoreError, RecordChangeOutcome};
 use crate::script_document_command::{self, ScriptDocumentCommandError};
-use crate::script_store;
+use crate::{script_span_ownership, script_store};
 
 pub(crate) fn apply_edit_script_block(
     conn: &mut Connection,
@@ -57,9 +57,11 @@ pub(crate) fn apply_edit_script_block(
     }
     let type_changed = block.block_kind != existing.block.block_kind;
     let text_changed = block.text != existing.block.text;
-    let span = script_document_command::generated_span_for_block(
-        &block,
+    let spans = script_span_ownership::respan(
+        existing,
+        &block.text,
         ScriptSpanProvenance::UserEdited,
+        command.id.0,
     )?;
     let event = ChangeEvent::new(
         command.id,
@@ -82,7 +84,11 @@ pub(crate) fn apply_edit_script_block(
     ));
     let mut revisions = vec![revision];
     if text_changed {
-        revisions.push(script_document_command::span_revision(&span, event.id));
+        revisions.extend(script_span_ownership::span_revisions(
+            &existing.spans,
+            &spans,
+            event.id,
+        ));
     }
     let outcome = history_store::record_change_with(
         conn,
@@ -135,7 +141,13 @@ pub(crate) fn apply_edit_script_block(
                 .map_err(|error| HistoryStoreError::InvalidValue(error.to_string()))?;
             script_store::upsert_block_in_transaction(tx, &block, event.id)?;
             if text_changed {
-                script_store::upsert_span_in_transaction(tx, &span, event.id)?;
+                script_span_ownership::write_spans_in_transaction(
+                    tx,
+                    &block.id,
+                    &existing.spans,
+                    &spans,
+                    event.id,
+                )?;
             }
             Ok(())
         },

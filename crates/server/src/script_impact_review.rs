@@ -5,7 +5,10 @@ use rusqlite::Connection;
 use crate::history_store::{self, HistoryStoreError, RecordChangeOutcome};
 use crate::propagation_proposal_review;
 use crate::propagation_proposal_store::{self, PropagationProposalStoreError};
-use crate::{ai_script_context, script_document_command, script_generation_lineage, script_store};
+use crate::{
+    ai_script_context, script_document_command, script_generation_lineage, script_span_ownership,
+    script_store,
+};
 
 pub(crate) const REQUEST_TYPE: &str = "script.impact_proposal";
 
@@ -390,6 +393,7 @@ pub(crate) fn accept_bound_proposal(
     };
     script_document_command::validate_locked_spans(Some(&document), &write)?;
     let generated = GenerateScriptBlockCommand {
+        gap_texts: None,
         arc_description_applicability: binding.arc_description_applicability_current.clone(),
         timeline_title_inputs: binding.timeline_title_current.clone(),
         ancestor_notes_inputs: binding.ancestor_notes_current.clone(),
@@ -410,9 +414,13 @@ pub(crate) fn accept_bound_proposal(
     )
     .with_created_at_ms(created_at_ms);
     let new_block = script_document_command::command_block(&write);
-    let span = script_document_command::generated_span_for_block(
-        &new_block,
+    // The person reviewed the whole replacement. Lines they already wrote stay
+    // theirs; only new wording becomes AI text.
+    let spans = script_span_ownership::respan(
+        &block,
+        &new_block.text,
         ScriptSpanProvenance::AiGenerated,
+        command.id.0,
     )?;
     let mut dependencies =
         script_generation_lineage::dependencies(conn, &generated, event.id, created_at_ms)?;
@@ -443,11 +451,15 @@ pub(crate) fn accept_bound_proposal(
         )?,
         script_document_command::block_revision(
             &new_block,
-            Some(FieldValue::Text(block.block.text)),
+            Some(FieldValue::Text(block.block.text.clone())),
             event.id,
         ),
-        script_document_command::span_revision(&span, event.id),
     ];
+    revisions.extend(script_span_ownership::span_revisions(
+        &block.spans,
+        &spans,
+        event.id,
+    ));
     for dependency in &dependencies {
         revisions.push(crate::semantic_dependency_store::dependency_revision(
             dependency, event.id,
@@ -477,7 +489,13 @@ pub(crate) fn accept_bound_proposal(
                 SemanticProposalStatus::Accepted,
             )?;
             script_store::upsert_block_in_transaction(tx, &new_block, event.id)?;
-            script_store::upsert_span_in_transaction(tx, &span, event.id)?;
+            script_span_ownership::write_spans_in_transaction(
+                tx,
+                &new_block.id,
+                &block.spans,
+                &spans,
+                event.id,
+            )?;
             script_generation_lineage::record_in_transaction(
                 tx,
                 &generated,

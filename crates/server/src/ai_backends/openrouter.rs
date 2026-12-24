@@ -6,6 +6,7 @@ use eidetic_core::ai::backend::GenerateStream;
 use eidetic_core::error::Error;
 
 use super::BackendStatus;
+use super::chat::{self, ChatError, ChatReply, ChatRequest};
 
 const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -134,6 +135,26 @@ impl OpenRouterBackend {
             .to_owned();
 
         Ok(content)
+    }
+
+    pub async fn chat(
+        &self,
+        request: &ChatRequest<'_>,
+        config: &AiConfig,
+    ) -> Result<ChatReply, ChatError> {
+        let api_key = config
+            .api_key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| ChatError::Unreachable("OpenRouter API key not configured".into()))?;
+        let post = self
+            .client
+            .post(OPENROUTER_URL)
+            .bearer_auth(api_key)
+            .header("HTTP-Referer", "https://eidetic.app")
+            .header("X-Title", "Eidetic")
+            .json(&chat::body(request, &config.model, config));
+        chat::send(post).await
     }
 
     pub async fn health_check(&self) -> Result<BackendStatus, Error> {

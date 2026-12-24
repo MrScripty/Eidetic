@@ -1,13 +1,15 @@
 use eidetic_core::contracts::{
-    ChangeEvent, ChangeEventKind, CommandEnvelope, FieldDelta, FieldValue, ObjectKind,
-    ObjectRevision, ProjectionEnvelope, RevisionOperation, ScriptBlock, ScriptDocument,
-    ScriptDocumentProjection, ScriptLock, ScriptSegment, ScriptSegmentStatus, ScriptSpan,
-    ScriptSpanId, ScriptSpanProvenance, SetScriptBlockCommand, SetScriptLockCommand,
+    ChangeEvent, ChangeEventId, ChangeEventKind, CommandEnvelope, CommandId, FieldDelta,
+    FieldValue, GenerateScriptBlockCommand, ObjectKind, ObjectRevision, ProjectionEnvelope,
+    RevisionOperation, ScriptBlock, ScriptBlockId, ScriptBlockProjection, ScriptDocument,
+    ScriptDocumentProjection, ScriptLock, ScriptSegment, ScriptSegmentId, ScriptSegmentStatus,
+    ScriptSpan, ScriptSpanId, ScriptSpanProvenance, SetScriptBlockCommand, SetScriptLockCommand,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 use crate::history_store::{self, HistoryStoreError, RecordChangeOutcome};
-use crate::script_store;
+use crate::script_scene_layout::{self, SceneLayout};
+use crate::{script_segment_replace, script_span_ownership, script_store};
 
 pub(crate) fn apply_set_script_block(
     conn: &mut Connection,
@@ -20,12 +22,14 @@ pub(crate) fn apply_set_script_block(
     ),
     ScriptDocumentCommandError,
 > {
-    apply_script_block(conn, command, &command.payload, None, created_at_ms)
+    script_store::create_schema(conn)?;
+    let write = SceneWrite::whole_block(conn, &command.payload)?;
+    apply_scene_write(conn, command, &command.payload, None, write, created_at_ms)
 }
 
 pub(crate) fn apply_generated_script_block(
     conn: &mut Connection,
-    command: &CommandEnvelope<eidetic_core::contracts::GenerateScriptBlockCommand>,
+    command: &CommandEnvelope<GenerateScriptBlockCommand>,
     created_at_ms: u64,
 ) -> Result<
     (
@@ -47,20 +51,231 @@ pub(crate) fn apply_generated_script_block(
         })?;
         return Ok((outcome, projection));
     }
-    apply_script_block(
+    let generation = &command.payload;
+    let write = match &generation.gap_texts {
+        Some(gap_texts) => SceneWrite::around_writer_text(conn, command.id, generation, gap_texts)?,
+        None => SceneWrite::whole_block(conn, &generation.block)?,
+    };
+    apply_scene_write(
         conn,
         command,
-        &command.payload.block,
-        Some(&command.payload),
+        &generation.block,
+        Some(generation),
+        write,
         created_at_ms,
     )
 }
 
-fn apply_script_block<T: serde::Serialize>(
+/// Every block one screenplay write changes inside its segment.
+struct SceneWrite {
+    blocks: Vec<BlockWrite>,
+    removed: Vec<ScriptBlockProjection>,
+    /// Script order of all live blocks. Absent when the write is limited to one
+    /// block and leaves the others where they are.
+    order: Option<Vec<ScriptBlockId>>,
+}
+
+struct BlockWrite {
+    before: Option<ScriptBlockProjection>,
+    block: ScriptBlock,
+    spans: Vec<ScriptSpan>,
+}
+
+impl SceneWrite {
+    fn whole_block(
+        conn: &Connection,
+        payload: &SetScriptBlockCommand,
+    ) -> Result<Self, ScriptDocumentCommandError> {
+        validate_block_command(payload)?;
+        let document = script_store::load_document_projection(conn, &payload.document_id)?;
+        validate_locked_spans(document.as_ref(), payload)?;
+        let before = document
+            .into_iter()
+            .flat_map(|document| document.segments)
+            .flat_map(|segment| segment.blocks)
+            .find(|block| block.block.id == payload.block_id);
+        let block = command_block(payload);
+        let mut spans = vec![generated_span_for_block(
+            &block,
+            payload.span_provenance.clone(),
+        )?];
+        // Locked text was checked above to be unchanged; its lock stays with it.
+        if let Some(before) = &before {
+            let locked = before.spans.iter().filter(|span| {
+                span.id != spans[0].id && before.locks.iter().any(|lock| lock.span_id == span.id)
+            });
+            let locked: Vec<_> = locked.cloned().collect();
+            spans.extend(locked);
+        }
+        Ok(Self {
+            blocks: vec![BlockWrite {
+                before,
+                block,
+                spans,
+            }],
+            removed: Vec::new(),
+            order: None,
+        })
+    }
+
+    /// The gap texts and the saved scene decide the write. `generation.block`
+    /// must agree with the result, so a receipt cannot misstate its output.
+    fn around_writer_text(
+        conn: &Connection,
+        command_id: CommandId,
+        generation: &GenerateScriptBlockCommand,
+        gap_texts: &[String],
+    ) -> Result<Self, ScriptDocumentCommandError> {
+        validate_block_command(&generation.block)?;
+        let binding = generation.target_binding.as_ref().ok_or_else(|| {
+            ScriptDocumentCommandError::InvalidCommand(
+                "generated gaps require a captured target scene".into(),
+            )
+        })?;
+        // Gaps only make sense against the scene they were written for. The
+        // writer transaction repeats this check before anything is applied.
+        crate::script_generation_target::validate_admission(conn, binding)?;
+        let node_id = binding.node_id;
+        let blocks = script_store::load_blocks(conn, &script_scene_layout::segment_id(node_id))?;
+        let scene = SceneLayout::read(&blocks)?.assemble(node_id, gap_texts, command_id.0)?;
+        if *scene.primary() != command_block(&generation.block) {
+            return Err(ScriptDocumentCommandError::InvalidCommand(
+                "generated block does not match the scene assembled from its gaps".into(),
+            ));
+        }
+        // The primary block is written even when the AI repeats its last draft:
+        // lineage names it, so it must carry this event's revision.
+        let primary = scene.primary().id.clone();
+        Ok(Self {
+            order: Some(
+                scene
+                    .blocks
+                    .iter()
+                    .map(|block| block.block.id.clone())
+                    .collect(),
+            ),
+            removed: scene.removed.into_iter().cloned().collect(),
+            blocks: scene
+                .blocks
+                .into_iter()
+                .filter(|block| block.is_rewritten() || block.block.id == primary)
+                .map(|block| BlockWrite {
+                    before: block.before.cloned(),
+                    block: block.block,
+                    spans: block.spans,
+                })
+                .collect(),
+        })
+    }
+
+    /// Membership and order belong to the segment, so moving the writer's
+    /// blocks apart does not touch their own revisions.
+    fn segment_fields(&self) -> Vec<FieldDelta> {
+        let Some(order) = &self.order else {
+            return Vec::new();
+        };
+        let reference = |id: &ScriptBlockId| {
+            Some(FieldValue::ObjectRef {
+                kind: ObjectKind::ScriptBlock,
+                id: id.as_str().into(),
+            })
+        };
+        let created = self
+            .blocks
+            .iter()
+            .filter(|write| write.before.is_none())
+            .map(|write| (&write.block.id, None, reference(&write.block.id)));
+        let removed = self
+            .removed
+            .iter()
+            .map(|block| (&block.block.id, reference(&block.block.id), None));
+        created
+            .chain(removed)
+            .map(|(id, old, new)| FieldDelta::new(format!("block.{}", id.as_str()), old, new))
+            .chain([FieldDelta::new(
+                "block_order",
+                None,
+                Some(FieldValue::Text(
+                    order
+                        .iter()
+                        .map(ScriptBlockId::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )),
+            )])
+            .collect()
+    }
+
+    fn revisions(&self, event_id: ChangeEventId) -> Vec<ObjectRevision> {
+        let mut revisions = Vec::new();
+        for write in &self.blocks {
+            let before = write.before.as_ref();
+            revisions.push(block_revision(
+                &write.block,
+                before.map(|block| FieldValue::Text(block.block.text.clone())),
+                event_id,
+            ));
+            revisions.extend(script_span_ownership::span_revisions(
+                before.map_or(&[], |block| block.spans.as_slice()),
+                &write.spans,
+                event_id,
+            ));
+        }
+        for block in &self.removed {
+            revisions.push(
+                ObjectRevision::new(
+                    ObjectKind::ScriptBlock,
+                    block.block.id.as_str(),
+                    event_id,
+                    RevisionOperation::Delete,
+                )
+                .with_field(FieldDelta::new(
+                    "text",
+                    Some(FieldValue::Text(block.block.text.clone())),
+                    None,
+                )),
+            );
+            revisions.extend(script_span_ownership::span_revisions(
+                &block.spans,
+                &[],
+                event_id,
+            ));
+        }
+        revisions
+    }
+
+    fn apply(
+        &self,
+        tx: &Transaction<'_>,
+        segment_id: &ScriptSegmentId,
+        event_id: ChangeEventId,
+    ) -> Result<(), HistoryStoreError> {
+        for write in &self.blocks {
+            script_store::upsert_block_in_transaction(tx, &write.block, event_id)?;
+            script_span_ownership::write_spans_in_transaction(
+                tx,
+                &write.block.id,
+                write.before.as_ref().map_or(&[], |block| &block.spans),
+                &write.spans,
+                event_id,
+            )?;
+        }
+        if let Some(order) = &self.order {
+            script_segment_replace::delete_omitted_segment_blocks_in_transaction(
+                tx, segment_id, order, event_id,
+            )?;
+            script_store::set_block_order_in_transaction(tx, order)?;
+        }
+        Ok(())
+    }
+}
+
+fn apply_scene_write<T: serde::Serialize>(
     conn: &mut Connection,
     command: &CommandEnvelope<T>,
     payload: &SetScriptBlockCommand,
-    generation: Option<&eidetic_core::contracts::GenerateScriptBlockCommand>,
+    generation: Option<&GenerateScriptBlockCommand>,
+    write: SceneWrite,
     created_at_ms: u64,
 ) -> Result<
     (
@@ -69,30 +284,24 @@ fn apply_script_block<T: serde::Serialize>(
     ),
     ScriptDocumentCommandError,
 > {
-    validate_block_command(payload)?;
-    script_store::create_schema(conn)?;
-
     let before = script_store::load_document_projection(conn, &payload.document_id)?;
-    validate_locked_spans(before.as_ref(), payload)?;
-    let old_text = before
-        .as_ref()
-        .and_then(|projection| find_block_text(projection, &payload.block_id));
     let document = command_document(payload);
     let segment = command_segment(payload);
-    let block = command_block(payload);
-    let span = generated_span_for_block(&block, payload.span_provenance.clone())?;
     let event = ChangeEvent::new(
         command.id,
         ChangeEventKind::UserEdit,
         format!("set script block {}", payload.block_id.as_str()),
     )
     .with_created_at_ms(created_at_ms);
+    let mut segment_revision = segment_revision(&segment, before.as_ref(), event.id);
+    for field in write.segment_fields() {
+        segment_revision = segment_revision.with_field(field);
+    }
     let mut revisions = vec![
         document_revision(&document, before.is_some(), event.id),
-        segment_revision(&segment, before.as_ref(), event.id),
-        block_revision(&block, old_text, event.id),
-        span_revision(&span, event.id),
+        segment_revision,
     ];
+    revisions.extend(write.revisions(event.id));
 
     let dependencies = generation
         .map(|generation| {
@@ -126,14 +335,17 @@ fn apply_script_block<T: serde::Serialize>(
                 crate::ancestor_notes_lineage::validate_admission(tx, generation)?;
                 crate::timeline_title_lineage::validate_admission(tx, generation)?;
                 crate::arc_description_applicability::validate_admission(tx, generation)?;
-                let current = script_store::load_document_projection(tx, &payload.document_id)?;
-                validate_locked_spans(current.as_ref(), payload)
-                    .map_err(|error| HistoryStoreError::InvalidValue(error.to_string()))?;
+                // Assembled scenes move locked text without changing it; their
+                // lock custody is the receipt checked by the target validation.
+                if generation.gap_texts.is_none() {
+                    let current = script_store::load_document_projection(tx, &payload.document_id)?;
+                    validate_locked_spans(current.as_ref(), payload)
+                        .map_err(|error| HistoryStoreError::InvalidValue(error.to_string()))?;
+                }
             }
             script_store::upsert_document_in_transaction(tx, &document, event.id)?;
             script_store::upsert_segment_in_transaction(tx, &segment, event.id)?;
-            script_store::upsert_block_in_transaction(tx, &block, event.id)?;
-            script_store::upsert_span_in_transaction(tx, &span, event.id)?;
+            write.apply(tx, &segment.id, event.id)?;
             if let Some(generation) = generation {
                 crate::script_generation_lineage::record_in_transaction(
                     tx,

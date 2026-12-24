@@ -62,6 +62,7 @@ fn generate(
     inputs: Vec<BibleFieldInput>,
 ) -> CommandEnvelope<GenerateScriptBlockCommand> {
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
         ancestor_notes_inputs: None,
@@ -272,6 +273,7 @@ fn forged_consumed_field_value_rolls_back_output_history_and_dependencies() {
     let mut inputs = capture_for(&conn, &b);
     inputs[0].value = FieldValue::Text("Forged canon".into());
     let command = CommandEnvelope::new(GenerateScriptBlockCommand {
+        gap_texts: None,
         arc_description_applicability: None,
         timeline_title_inputs: None,
         ancestor_notes_inputs: None,
@@ -325,17 +327,19 @@ fn timed_values_are_never_rebound_to_unconsumed_baseline_fields() {
     let id = eidetic_core::timeline::node::NodeId(
         uuid::Uuid::parse_str(b.source_node_id.as_ref().unwrap()).unwrap(),
     );
-    for time in [None, Some(1000)] {
-        let context =
-            crate::ai_context_projection::load_ai_bible_context_projection(&conn, id, time)
-                .unwrap();
-        assert!(capture(&conn, &context.payload).unwrap().is_empty());
-    }
-    let before =
-        crate::ai_context_projection::load_ai_bible_context_projection(&conn, id, Some(999))
-            .unwrap();
-    assert_eq!(
-        capture(&conn, &before.payload).unwrap()[0].value,
-        FieldValue::Text(RED.into())
+    let load = |time| {
+        crate::ai_context_projection::load_ai_bible_context_projection(&conn, id, time).unwrap()
+    };
+    assert!(
+        capture(&conn, &load(Some(1000)).payload)
+            .unwrap()
+            .is_empty()
     );
+    // An unknown story time and a time before the change both use the baseline.
+    for time in [None, Some(999)] {
+        assert_eq!(
+            capture(&conn, &load(time).payload).unwrap()[0].value,
+            FieldValue::Text(RED.into())
+        );
+    }
 }

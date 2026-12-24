@@ -110,6 +110,15 @@ pub(crate) fn evidence(
             detail.snapshots,
             None,
         )?;
+        // An edit at an unknown story time cannot say which of several timed
+        // values it corrects, so these fields get no reconciliation proposal.
+        if resolved
+            .unresolved_fields
+            .iter()
+            .any(|f| f.part_key == *part_key && f.field_key == *field_key)
+        {
+            continue;
+        }
         let Some(FieldValue::Text(current)) = resolved
             .fields
             .iter()

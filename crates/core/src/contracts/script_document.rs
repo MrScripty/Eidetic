@@ -279,6 +279,37 @@ pub struct BibleContextScope {
     pub revision_event_id: Option<super::ChangeEventId>,
 }
 
+/// One passage the user owns inside a scene that is about to be generated.
+/// `text` is the exact stored bytes `start_byte..end_byte` of the block at
+/// `revision_event_id`; it is never normalised.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptAnchor {
+    pub block_id: ScriptBlockId,
+    pub revision_event_id: super::ChangeEventId,
+    pub block_kind: ScriptBlockKind,
+    pub start_byte: u32,
+    pub end_byte: u32,
+    pub text: String,
+}
+
+/// Write identity of one saved block of the target scene. Locks are listed
+/// because locking does not advance the block revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSceneBlockReceipt {
+    pub block_id: ScriptBlockId,
+    pub revision_event_id: super::ChangeEventId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lock_ids: Vec<ScriptLockId>,
+}
+
+/// Every saved block of the target scene, in script order, and the user's
+/// passages found in them. `anchors.len() + 1` gaps are open to the AI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptGenerationScene {
+    pub blocks: Vec<ScriptSceneBlockReceipt>,
+    pub anchors: Vec<ScriptAnchor>,
+}
+
 /// Canonical target custody captured before external generation. Existing
 /// revisions also detect edit-and-restore ABA; absence preserves legacy replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +323,9 @@ pub struct ScriptGenerationTarget {
     pub node_revision_event_id: Option<super::ChangeEventId>,
     pub segment_revision_event_id: Option<super::ChangeEventId>,
     pub block_revision_event_id: Option<super::ChangeEventId>,
+    /// Absent on receipts recorded before user passages were captured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<ScriptGenerationScene>,
 }
 
 /// Internal generation commit: its captured evidence is part of the replay signature.
@@ -322,6 +356,11 @@ pub struct GenerateScriptBlockCommand {
     pub script_context_scope: Option<ScriptContextScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_binding: Option<ScriptGenerationTarget>,
+    /// AI text for each gap around `target_binding.scene.anchors`, in script
+    /// order. When present, `block` is the first block written from these gaps.
+    /// When absent, `block` alone is the whole generated scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_texts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

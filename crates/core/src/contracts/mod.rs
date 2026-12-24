@@ -8,7 +8,6 @@ mod bible_render_graph;
 mod bible_render_graph_filter;
 mod change_review;
 mod context_influence;
-mod graph_proposal;
 mod propagation_proposal;
 mod script_document;
 mod script_fact_reconciliation;
@@ -18,6 +17,7 @@ mod selected_node_editor;
 mod semantic_dependency;
 mod semantic_proposal;
 mod story_arc;
+mod story_memory;
 mod timeline_command;
 mod timeline_render;
 
@@ -32,13 +32,7 @@ pub use affect::{
     CreateAffectProposalCommand, DeleteAffectValueCommand, EmotionalIntensity, MoodLabel,
     RecordAffectDependencyCommand, RejectAffectProposalCommand, SetAffectValueCommand, Valence,
 };
-pub use agent_workflow::{
-    AgentProposalMode, AgentRun, AgentRunId, AgentRunStatus, AgentToolArguments, AgentToolBudget,
-    AgentToolCall, AgentToolCallId, AgentToolCallStatus, AgentToolDefinition, AgentToolKind,
-    AgentToolManifest, AgentToolName, AgentToolRequest, AgentToolResult, AgentToolResultPayload,
-    AgentToolResultStatus, AgentWorkflowContractError, AgentWorkflowDefinition, AgentWorkflowId,
-    AgentWorkflowIntent, AgentWorkflowPolicy,
-};
+pub use agent_workflow::{AgentWorkflowId, EmptyWorkflowId};
 pub use ai_context::{
     AiBibleContextEdge, AiBibleContextField, AiBibleContextFieldRef, AiBibleContextNode,
     AiBibleContextProjection, AiBibleContextSnapshot, BibleFieldInput, BibleNodeNameInput,
@@ -83,10 +77,6 @@ pub use context_influence::{
     ContextInfluenceProvenance, ContextInfluenceRecord, ContextLayerRole, ContextStackLayer,
     ContextStackProjection, ContextStackProjectionRequest, RecordContextEvaluationCommand,
 };
-pub use graph_proposal::{
-    CreateGraphProposalCommand, GraphProposal, GraphProposalAction, GraphProposalContractError,
-    GraphProposalId, GraphProposalListProjection, GraphProposalTarget,
-};
 pub use propagation_proposal::{
     AcceptPropagationProposalCommand, CreatePropagationProposalCommand, PropagationProposal,
     PropagationProposalAction, PropagationProposalContractError, PropagationProposalId,
@@ -95,13 +85,14 @@ pub use propagation_proposal::{
 };
 pub use script_document::{
     BibleContextScope, CreateScriptBlockCommand, EditScriptBlockCommand,
-    GenerateScriptBlockCommand, RemoveScriptBlockCommand, ScriptBlock, ScriptBlockId,
+    GenerateScriptBlockCommand, RemoveScriptBlockCommand, ScriptAnchor, ScriptBlock, ScriptBlockId,
     ScriptBlockKind, ScriptBlockProjection, ScriptContextBlock, ScriptContextScope,
     ScriptContractError, ScriptDocument, ScriptDocumentId, ScriptDocumentProjection,
-    ScriptGenerationTarget, ScriptImpactCause, ScriptImpactProjection, ScriptImpactReason,
-    ScriptLock, ScriptLockId, ScriptPatch, ScriptPatchId, ScriptSegment, ScriptSegmentId,
-    ScriptSegmentProjection, ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance,
-    SetScriptBlockCommand, SetScriptLockCommand,
+    ScriptGenerationScene, ScriptGenerationTarget, ScriptImpactCause, ScriptImpactProjection,
+    ScriptImpactReason, ScriptLock, ScriptLockId, ScriptPatch, ScriptPatchId,
+    ScriptSceneBlockReceipt, ScriptSegment, ScriptSegmentId, ScriptSegmentProjection,
+    ScriptSegmentStatus, ScriptSpan, ScriptSpanId, ScriptSpanProvenance, SetScriptBlockCommand,
+    SetScriptLockCommand,
 };
 pub use script_fact_reconciliation::{
     RequestScriptFactProposalCommand, ScriptFactEditEvidence, ScriptFactField,
@@ -130,6 +121,12 @@ pub use semantic_proposal::{
 pub use story_arc::{
     CreateStoryArcCommand, DeleteStoryArcCommand, SetStoryArcMetadataCommand, StoryArcFieldInput,
     StoryArcListProjection, StoryArcProgressionProjection, StoryArcPromptField,
+};
+pub use story_memory::{
+    AnswerStoryQuestionCommand, RecordSceneReceiptCommand, RecordStoryFactsCommand,
+    RetireStoryFactCommand, ReviseStoryFactCommand, STORY_FACT_MAX_BATCH, STORY_FACT_MAX_CHARS,
+    SetStoryPlacementCommand, StoryFactDraft, StoryFactEvidence, StoryFactKind, StoryFactOrigin,
+    StoryFactSource, StoryFactStance, StoryFactStatus, StoryPlacement,
 };
 pub use timeline_command::{
     ApplyTimelineChildCommand, ApplyTimelineChildrenCommand, CreateTimelineChildFromParentCommand,
@@ -227,6 +224,8 @@ pub enum ObjectKind {
     Projection,
     ContextEvaluation,
     ContextInfluence,
+    /// Written by earlier versions, and still read in old histories, as are the
+    /// tool call and result kinds below.
     GraphProposal,
     AffectDependency,
     AffectProposal,
@@ -234,6 +233,9 @@ pub enum ObjectKind {
     AgentToolCall,
     AgentToolResult,
     AffectValue,
+    StoryFact,
+    StoryPlacement,
+    StorySceneReceipt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

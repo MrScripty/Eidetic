@@ -20,7 +20,7 @@ pub(crate) fn append_bible_context(
             "Field values resolved at fictional story time {at_ms}ms, independent of screen time.\n\n"
         ));
     } else {
-        user.push_str("Fictional story time is unspecified. Timed fields below are withheld, not established facts.\n\n");
+        user.push_str("Fictional story time is unspecified. Fields show their starting value; values set at a later story time are withheld.\n\n");
     }
 
     for node in &context.payload.nodes {
@@ -46,11 +46,17 @@ pub(crate) fn append_bible_context(
         }
 
         for field in &node.unresolved_timed_fields {
-            user.push_str(&format!(
-                "  Unresolved timed field: {}.{}; do not assume a canonical value.\n",
-                field.part_key.as_str(),
-                field.field_key.as_str(),
-            ));
+            let has_baseline = node.fields.iter().any(|baseline| {
+                baseline.part_key == field.part_key && baseline.field_key == field.field_key
+            });
+            let (part, key) = (field.part_key.as_str(), field.field_key.as_str());
+            user.push_str(&if has_baseline {
+                format!("  {part}.{key} above is the starting value; it changes later.\n")
+            } else {
+                format!(
+                    "  Unresolved timed field: {part}.{key}; do not assume a canonical value.\n"
+                )
+            });
         }
 
         for edge in &node.outgoing_edges {

@@ -1,3 +1,4 @@
+pub(crate) mod chat;
 pub(crate) mod llamacpp;
 pub(crate) mod openrouter;
 mod sse;
@@ -61,6 +62,25 @@ impl Backend {
         match self {
             Backend::LlamaCpp(b) => b.generate_json(prompt, config).await,
             Backend::OpenRouter(b) => b.generate_json(prompt, config).await,
+        }
+    }
+
+    /// One whole reply that may hold tool calls.
+    pub async fn chat(
+        &self,
+        request: &chat::ChatRequest<'_>,
+        config: &AiConfig,
+    ) -> Result<chat::ChatReply, chat::ChatError> {
+        match self {
+            Backend::LlamaCpp(b) => b.chat(request, config).await,
+            Backend::OpenRouter(b) => b.chat(request, config).await,
+        }
+    }
+
+    pub async fn tool_support(&self, config: &AiConfig) -> chat::ToolSupport {
+        match self {
+            Backend::LlamaCpp(b) => b.tool_support(config).await,
+            Backend::OpenRouter(_) => chat::ToolSupport::Unknown,
         }
     }
 

@@ -32,6 +32,10 @@ struct LatestAssertions {
 /// A null value explicitly withholds the field until a later assertion; a
 /// missing field inherits its previous value. Equal-time disagreements fail
 /// closed rather than using edit order, graph sort order or model judgement.
+///
+/// Without a story time no timed value can be chosen, so every baseline stays
+/// and each field that also has timed values is listed in `unresolved_fields`.
+/// Adding a timed value must never make the baseline disappear.
 pub(crate) fn resolve_fields(
     mut fields: Vec<AiBibleContextField>,
     snapshots: Vec<BibleGraphSnapshotProjection>,
@@ -55,8 +59,7 @@ pub(crate) fn resolve_fields(
                 field.part_key.as_str().to_owned(),
                 field.field_key.as_str().to_owned(),
             );
-            if story_time_ms.is_none() {
-                timed_keys.insert(key.clone());
+            let Some(story_time_ms) = story_time_ms else {
                 unresolved.insert(
                     key,
                     AiBibleContextFieldRef {
@@ -65,9 +68,9 @@ pub(crate) fn resolve_fields(
                     },
                 );
                 continue;
-            }
+            };
             let at_ms = projection.snapshot.at_ms;
-            if at_ms > story_time_ms.expect("time checked above") {
+            if at_ms > story_time_ms {
                 // A future assertion establishes that the field exists, not
                 // that its value is already true. Keep unknown identity when
                 // neither a baseline nor an eligible assertion supplies it.

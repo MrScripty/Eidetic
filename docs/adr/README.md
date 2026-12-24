@@ -7,7 +7,8 @@ This directory records architecture decisions that affect multiple source direct
 | File/Folder | Description |
 |-------------|-------------|
 | `ADR-001-decomposition-baseline.md` | Current decision on how Eidetic will handle oversized modules while preserving stable facades. |
-| `ADR-002-standards-compliance-baseline.md` | Traceability record for the standards baseline. |
+| `ADR-002-standards-compliance-baseline.md` | Baseline for the repository standards compliance work. |
+| `ADR-003-writer-text-in-generation.md` | How generation writes around text the writer owns. |
 | `ADR-004-page-editor.md` | One page editor over saved scenes, whole-scene saves, one page layout. |
 
 ## Problem
@@ -36,6 +37,7 @@ Use a lightweight `ADR-###` sequence under `docs/adr/` for cross-directory decis
 
 ## Related ADRs
 - `ADR-001` decomposition baseline for oversized modules.
+- `ADR-003` the writer's text in scene generation.
 
 ## Usage Examples
 ```md

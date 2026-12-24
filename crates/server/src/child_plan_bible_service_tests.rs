@@ -175,7 +175,8 @@ fn rows(fixture: &Fixture) -> BTreeMap<String, Vec<Vec<Value>>> {
     let tx = conn.unchecked_transaction().unwrap();
     let tables = {
         let mut statement = tx
-            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            // The script search index is derived, and its own tables have no rowid.
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'story_script_fts*' ORDER BY name")
             .unwrap();
         statement
             .query_map([], |row| row.get::<_, String>(0))

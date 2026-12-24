@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use eidetic_core::ai::backend::{GenerateRequest, RagChunk};
 use eidetic_core::contracts::{
-    CommandEnvelope, CommandId, GenerateScriptBlockCommand, ScriptBlockId, ScriptBlockKind,
-    ScriptContextBlock, ScriptDocumentId, ScriptSegmentId, ScriptSegmentStatus,
-    ScriptSpanProvenance, SetScriptBlockCommand,
+    CommandEnvelope, CommandId, GenerateScriptBlockCommand, ScriptAnchor, ScriptBlock,
+    ScriptContextBlock, ScriptDocumentId, ScriptSegmentStatus, ScriptSpanProvenance,
+    SetScriptBlockCommand,
 };
 use eidetic_core::timeline::node::{ContentStatus, NodeId};
 use futures::StreamExt;
@@ -14,6 +14,8 @@ use crate::ai_backends::Backend;
 use crate::embeddings::{Embedding, EmbeddingClient};
 use crate::prompt_format::build_chat_prompt;
 use crate::script_document_command;
+use crate::script_gap_output::{self, GapPreview, GapRejection};
+use crate::script_scene_layout::{self, SceneLayout};
 use crate::state::{AppState, ServerEvent};
 use crate::timeline_node_store;
 
@@ -33,6 +35,26 @@ struct GenerationInputs {
     script_context_scope: Option<eidetic_core::contracts::ScriptContextScope>,
     target_binding: Option<eidetic_core::contracts::ScriptGenerationTarget>,
     session_id: Option<Uuid>,
+}
+
+impl GenerationInputs {
+    fn anchors(&self) -> &[ScriptAnchor] {
+        self.target_binding
+            .as_ref()
+            .and_then(|target| target.scene.as_ref())
+            .map_or(&[], |scene| &scene.anchors)
+    }
+}
+
+/// One more try for an answer that does not follow the gap format. Transport
+/// errors, refused targets and saved results are never retried.
+const GAP_FORMAT_RETRIES: usize = 1;
+
+/// A complete answer that cannot be placed around the writer's text. Nothing
+/// was saved and the generation is still running.
+struct RejectedDraft {
+    reason: GapRejection,
+    inputs: GenerationInputs,
 }
 
 pub(crate) async fn mark_node_generating(
@@ -79,44 +101,102 @@ pub(crate) async fn run_generation(
         &mut request,
     )
     .await;
-    let prompt = build_chat_prompt(&request);
-
-    let _ = state.events_tx.send(ServerEvent::GenerationContext {
-        node_id: node_uuid,
-        system_prompt: prompt.system.clone(),
-        user_prompt: prompt.user.clone(),
-    });
-
-    let stream = match backend.generate(&prompt, &config).await {
-        Ok(stream) => stream,
-        Err(error) => {
-            handle_generation_failure(&state, project_path, node_id, node_uuid, error.to_string())
+    let first_prompt = build_chat_prompt(&request);
+    let mut inputs = GenerationInputs {
+        arc_description_applicability: request.arc_description_applicability,
+        timeline_title_inputs: request.timeline_title_inputs,
+        ancestor_notes_inputs: request.ancestor_notes_inputs,
+        arc_inputs: request.arc_inputs,
+        script_inputs: request.script_context,
+        bible_node_name_inputs: request.bible_node_name_inputs,
+        bible_relationship_inputs: request.bible_relationship_inputs,
+        bible_inputs: request.bible_inputs,
+        bible_context_scope: request.bible_context_scope,
+        script_context_scope: request.script_context_scope,
+        target_binding: request.generation_target,
+        session_id: Some(session_id),
+    };
+    let mut retry = None;
+    for attempt in 0..=GAP_FORMAT_RETRIES {
+        let prompt = retry.as_ref().unwrap_or(&first_prompt);
+        let _ = state.events_tx.send(ServerEvent::GenerationContext {
+            node_id: node_uuid,
+            system_prompt: prompt.system.clone(),
+            user_prompt: prompt.user.clone(),
+        });
+        let stream = match backend.generate(prompt, &config).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                handle_generation_failure(
+                    &state,
+                    project_path,
+                    node_id,
+                    node_uuid,
+                    error.to_string(),
+                )
                 .await;
+                return;
+            }
+        };
+        let Err(rejected) = finish_generation_stream(
+            state.clone(),
+            project_path.clone(),
+            node_uuid,
+            stream,
+            inputs,
+        )
+        .await
+        else {
+            return;
+        };
+        tracing::warn!(
+            "AI answer {} for node {node_uuid} was refused: {}",
+            attempt + 1,
+            rejected.reason
+        );
+        // Do not spend a second request on a scene that can no longer accept it.
+        let refusal = if attempt == GAP_FORMAT_RETRIES {
+            Some(format!(
+                "The AI's draft could not be fitted around your writing: {}. \
+                 Nothing was saved and your screenplay is unchanged. You can generate again.",
+                rejected.reason
+            ))
+        } else {
+            target_refusal(&state, &project_path, &rejected.inputs).await
+        };
+        if let Some(refusal) = refusal {
+            handle_generation_failure(&state, project_path, node_id, node_uuid, refusal).await;
             return;
         }
-    };
+        retry = Some(script_gap_output::retry_prompt(
+            &first_prompt,
+            &rejected.reason,
+        ));
+        inputs = rejected.inputs;
+    }
+}
 
-    finish_generation_stream(
-        state,
-        project_path,
-        node_uuid,
-        stream,
-        GenerationInputs {
-            arc_description_applicability: request.arc_description_applicability,
-            timeline_title_inputs: request.timeline_title_inputs,
-            ancestor_notes_inputs: request.ancestor_notes_inputs,
-            arc_inputs: request.arc_inputs,
-            script_inputs: request.script_context,
-            bible_node_name_inputs: request.bible_node_name_inputs,
-            bible_relationship_inputs: request.bible_relationship_inputs,
-            bible_inputs: request.bible_inputs,
-            bible_context_scope: request.bible_context_scope,
-            script_context_scope: request.script_context_scope,
-            target_binding: request.generation_target,
-            session_id: Some(session_id),
-        },
-    )
-    .await;
+async fn target_refusal(
+    state: &AppState,
+    project_path: &std::path::Path,
+    inputs: &GenerationInputs,
+) -> Option<String> {
+    if inputs
+        .session_id
+        .is_some_and(|id| id != *state.project_session_id.lock())
+    {
+        return Some("generation project session changed; saved screenplay was preserved".into());
+    }
+    let binding = inputs.target_binding.clone()?;
+    let path = project_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let conn = crate::sqlite::open_write_connection(&path).map_err(|e| e.to_string())?;
+        crate::script_generation_target::validate_admission(&conn, &binding)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .unwrap_or_else(|error| Err(format!("generation target check failed: {error}")))
+    .err()
 }
 
 async fn finish_generation_stream(
@@ -125,12 +205,13 @@ async fn finish_generation_stream(
     node_uuid: Uuid,
     stream: eidetic_core::ai::backend::GenerateStream,
     inputs: GenerationInputs,
-) {
+) -> Result<(), RejectedDraft> {
     let node_id = NodeId(node_uuid);
+    let mut preview = GapPreview::new(inputs.anchors());
     let full_text = match stream_generated_text(stream, |token, tokens_generated| {
         let _ = state.events_tx.send(ServerEvent::GenerationProgress {
             node_id: node_uuid,
-            token,
+            token: preview.push(&token),
             tokens_generated,
         });
     })
@@ -140,15 +221,24 @@ async fn finish_generation_stream(
         Err(error) => {
             handle_generation_failure(&state, project_path, node_id, node_uuid, error.to_string())
                 .await;
-            return;
+            return Ok(());
         }
     };
     if full_text.is_empty() {
         handle_empty_generation(&state, project_path, node_id, node_uuid).await;
-        return;
+        return Ok(());
     }
+    let gap_texts = if inputs.anchors().is_empty() {
+        vec![full_text]
+    } else {
+        match script_gap_output::parse_gaps(&full_text, inputs.anchors()) {
+            Ok(gap_texts) => gap_texts,
+            Err(reason) => return Err(RejectedDraft { reason, inputs }),
+        }
+    };
 
-    persist_successful_generation(state, project_path, node_uuid, full_text, inputs).await;
+    persist_successful_generation(state, project_path, node_uuid, gap_texts, inputs).await;
+    Ok(())
 }
 
 async fn attach_rag_context(
@@ -301,7 +391,7 @@ async fn persist_successful_generation(
     state: AppState,
     project_path: PathBuf,
     node_uuid: Uuid,
-    full_text: String,
+    gap_texts: Vec<String>,
     inputs: GenerationInputs,
 ) {
     let node_id = NodeId(node_uuid);
@@ -320,13 +410,14 @@ async fn persist_successful_generation(
         state.generating.lock().remove(&node_uuid);
         return;
     }
-    if let Err(error) =
-        persist_generated_script_block(project_path.clone(), node_uuid, full_text.clone(), inputs)
-            .await
-    {
-        handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
-        return;
-    }
+    let scene_text =
+        match persist_generated_scene(project_path.clone(), node_uuid, gap_texts, inputs).await {
+            Ok(scene_text) => scene_text,
+            Err(error) => {
+                handle_generation_failure(&state, project_path, node_id, node_uuid, error).await;
+                return;
+            }
+        };
     set_project_node_status(&state, node_id, ContentStatus::HasContent);
     let _ = state
         .events_tx
@@ -337,7 +428,7 @@ async fn persist_successful_generation(
     let _ = state.events_tx.send(ServerEvent::ScriptChanged);
     state.trigger_save();
     drop(session);
-    generate_scene_recap(&state, node_uuid, &full_text).await;
+    generate_scene_recap(&state, node_uuid, &scene_text).await;
     state.generating.lock().remove(&node_uuid);
 }
 
@@ -357,12 +448,14 @@ struct GeneratedScriptMetadata {
     end_ms: u64,
 }
 
-async fn persist_generated_script_block(
+/// Save the assembled scene and return its complete text, writer's passages
+/// included.
+async fn persist_generated_scene(
     project_path: PathBuf,
     node_uuid: Uuid,
-    full_text: String,
+    gap_texts: Vec<String>,
     inputs: GenerationInputs,
-) -> Result<(), String> {
+) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let mut conn = crate::sqlite::open_write_connection(&project_path)
             .map_err(|error| error.to_string())?;
@@ -378,13 +471,30 @@ async fn persist_generated_script_block(
             start_ms: node.time_range.start_ms,
             end_ms: node.time_range.end_ms,
         };
-        let command =
-            generated_script_block_command(Uuid::new_v4(), node_uuid, metadata, full_text)?;
+        if let Some(binding) = &inputs.target_binding {
+            crate::script_generation_target::validate_admission(&conn, binding)
+                .map_err(|error| error.to_string())?;
+        }
+        let command_id = Uuid::new_v4();
+        let blocks =
+            crate::script_store::load_blocks(&conn, &script_scene_layout::segment_id(node.id))
+                .map_err(|error| error.to_string())?;
+        let scene = SceneLayout::read(&blocks)
+            .and_then(|layout| layout.assemble(node.id, &gap_texts, command_id))
+            .map_err(|error| error.to_string())?;
+        let scene_text = scene.text();
+        let command = generated_script_block_command(
+            command_id,
+            node_uuid,
+            metadata,
+            scene.primary().clone(),
+        )?;
         script_document_command::apply_generated_script_block(
             &mut conn,
             &CommandEnvelope {
                 id: command.id,
                 payload: GenerateScriptBlockCommand {
+                    gap_texts: Some(gap_texts),
                     arc_description_applicability: inputs.arc_description_applicability,
                     timeline_title_inputs: inputs.timeline_title_inputs,
                     ancestor_notes_inputs: inputs.ancestor_notes_inputs,
@@ -402,7 +512,7 @@ async fn persist_generated_script_block(
             0,
         )
         .map_err(|error| error.to_string())?;
-        Ok(())
+        Ok(scene_text)
     })
     .await
     .map_err(|error| format!("script persistence task failed: {error}"))?
@@ -427,7 +537,7 @@ fn generated_script_block_command(
     command_id: Uuid,
     node_uuid: Uuid,
     metadata: GeneratedScriptMetadata,
-    full_text: String,
+    block: ScriptBlock,
 ) -> Result<CommandEnvelope<SetScriptBlockCommand>, String> {
     Ok(CommandEnvelope {
         id: CommandId(command_id),
@@ -436,19 +546,17 @@ fn generated_script_block_command(
                 .map_err(|error| error.to_string())?,
             document_title: metadata.project_name,
             document_sort_order: 0,
-            segment_id: ScriptSegmentId::new(format!("script.segment.{node_uuid}"))
-                .map_err(|error| error.to_string())?,
+            segment_id: block.segment_id,
             source_node_id: Some(node_uuid.to_string()),
             segment_start_ms: metadata.start_ms,
             segment_end_ms: metadata.end_ms,
             segment_status: ScriptSegmentStatus::Current,
             segment_sort_order: 0,
-            block_id: ScriptBlockId::new(format!("script.block.{node_uuid}.generated"))
-                .map_err(|error| error.to_string())?,
-            block_kind: ScriptBlockKind::Action,
-            text: full_text,
+            block_id: block.id,
+            block_kind: block.block_kind,
+            text: block.text,
             span_provenance: ScriptSpanProvenance::AiGenerated,
-            sort_order: 0,
+            sort_order: block.sort_order,
         },
     })
 }
@@ -548,7 +656,16 @@ mod tests {
                 start_ms: 1_000,
                 end_ms: 5_000,
             },
-            "INT. KITCHEN - MORNING\n\nAda enters.".to_string(),
+            SceneLayout::read(&[])
+                .unwrap()
+                .assemble(
+                    NodeId(node_uuid),
+                    &["INT. KITCHEN - MORNING\n\nAda enters.".to_string()],
+                    command_id,
+                )
+                .unwrap()
+                .primary()
+                .clone(),
         )
         .unwrap();
 
@@ -565,7 +682,10 @@ mod tests {
         );
         assert_eq!(command.payload.segment_start_ms, 1_000);
         assert_eq!(command.payload.segment_end_ms, 5_000);
-        assert_eq!(command.payload.block_kind, ScriptBlockKind::Action);
+        assert_eq!(
+            command.payload.block_kind,
+            eidetic_core::contracts::ScriptBlockKind::Action
+        );
         assert_eq!(command.payload.span_provenance, AiGenerated);
     }
 }
