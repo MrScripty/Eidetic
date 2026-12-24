@@ -88,3 +88,21 @@ fn a_client_without_a_handshake_names_its_version_on_each_request() {
     assert_eq!(story.true_at(2, "teo"), ["Teo Lind is dead"]);
     assert_eq!(replies[3]["error"]["code"], -32022);
 }
+
+#[test]
+fn reads_neither_wait_for_nor_see_a_write_in_progress() {
+    let mut story = Story::new(3);
+    let fact = story.set(Writer, draft("mara", Kind::Life, "alive", 0));
+    story
+        .conn
+        .execute_batch("BEGIN IMMEDIATE; UPDATE story_facts SET value_text = 'dead'")
+        .unwrap();
+    let look = json!({"name": "look_up", "arguments": {"about": ["Mara"], "scene": "S2"}});
+    let replies = talk(&story, false, &[ask(1, "tools/call", look)]);
+    story.conn.execute_batch("ROLLBACK").unwrap();
+    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("F{fact} Mara Voss is alive")),
+        "{text}"
+    );
+}

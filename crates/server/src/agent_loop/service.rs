@@ -41,7 +41,6 @@ pub async fn run_scene_task(
 ) -> Result<SceneOutcome, BackendError> {
     let path = active_project_path(state)?;
     let config = state.ai_config.lock().clone();
-    let brief = scene_brief(state, task.node).await?;
     let run_id = uuid::Uuid::new_v4().to_string();
     let tools = {
         let (path, run_id) = (path.clone(), run_id.clone());
@@ -50,6 +49,8 @@ pub async fn run_scene_task(
             .map_err(|error| BackendError::internal(error.to_string()))?
             .map_err(BackendError::internal)?
     };
+    // Read after the tools open, so a change the brief missed counts as unseen.
+    let brief = scene_brief(state, task.node).await?;
     let (outcome, tools) = super::run(
         &Backend::from_config(&config),
         &config,

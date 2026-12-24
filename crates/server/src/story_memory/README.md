@@ -11,8 +11,11 @@ the MCP server all read and write it through this module.
 | `order.rs` | Scenes with their lasting numbers, in the order they happen. |
 | `names.rs` | Finding bible entries by name, alias, part of a name or near spelling. |
 | `facts.rs` | The rule for what is true as a scene begins, and what comes later. |
-| `record.rs` | Recording, revising, retiring and answering facts, placing scenes, and receipts. |
-| `read.rs` | `look_up`, `find_in_script`, `read_scene` and `scenes_affected`. |
+| `record.rs` | Recording, revising, retiring and answering facts. |
+| `scenes.rs` | Placing scenes in the story, and the facts each was written from. |
+| `read.rs` | Finding scenes, bible entries and facts, and `look_up`. |
+| `script.rs` | `read_scene` and `find_in_script`. |
+| `affected.rs` | `scenes_affected`. |
 | `brief.rs` | `scene_brief`, within a fixed size. |
 | `render.rs` | Facts as short plain lines. |
 | `tools.rs` | The tools a model sees, with lenient arguments and errors it can act on. |

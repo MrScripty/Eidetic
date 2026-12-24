@@ -224,7 +224,7 @@ Changes from the design above, and why:
   is the strict reading of rule 5, and the writer may find it too strict.
 - An AI fact is refused if the same fact changed since the agent last read it.
 - Text search uses SQLite's FTS5, which is already in the build.
-- MCP is written by hand, about 200 lines. The protocol dropped its handshake in
+- MCP is written by hand, about 160 lines. The protocol dropped its handshake in
   2026-07-28, and older clients still use it, so both are answered.
 - Traces are kept in full for the latest 50 runs.
 
@@ -232,8 +232,8 @@ Changes from the design above, and why:
 
 - Call `story_memory::service::scene_brief` for the prompt, in place of the first
   200 bible nodes.
-- Save the scene's text, its facts and its receipt in one change. The functions in
-  `record.rs` each open their own change today. `record_receipt_in_transaction`
+- Save the scene's text, its facts and its receipt in one change. The writes in
+  `story_memory` each open their own change today. `record_receipt_in_transaction`
   is ready to share one; recording facts needs the same split.
 - When a scene is written again, retire the facts the AI stated in it before.
   Nothing does this yet, so an abandoned plan would stay true.

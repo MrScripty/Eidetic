@@ -4,11 +4,13 @@ use eidetic_core::timeline::node::NodeId;
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::affected::Affected;
 use super::facts::{self, Fact};
 use super::order::Scene;
-use super::read::{Affected, Memory, ReadError};
+use super::read::{Memory, ReadError};
 use super::record::{self, FactOutcome};
 use super::render::estimated_tokens;
+use super::scenes;
 use super::tools::now_ms;
 use crate::backend_error::BackendError;
 use crate::command_service_support::{active_project_path, map_history_error};
@@ -156,7 +158,7 @@ pub async fn set_placement(
     command: CommandEnvelope<SetStoryPlacementCommand>,
 ) -> Result<(), BackendError> {
     write(state, move |conn| {
-        Ok((record::set_placement(conn, &command, now_ms())?, ()))
+        Ok((scenes::set_placement(conn, &command, now_ms())?, ()))
     })
     .await
 }
@@ -166,7 +168,7 @@ pub async fn record_receipt(
     command: CommandEnvelope<RecordSceneReceiptCommand>,
 ) -> Result<(), BackendError> {
     write(state, move |conn| {
-        Ok((record::record_receipt(conn, &command, now_ms())?, ()))
+        Ok((scenes::record_receipt(conn, &command, now_ms())?, ()))
     })
     .await
 }

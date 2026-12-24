@@ -276,7 +276,7 @@ impl Memory<'_> {
         &self,
         scene: &Scene,
         contents: &[NodeContent],
-        script: &[super::read::ScriptLine],
+        script: &[super::script::ScriptLine],
         starting: &[Fact],
     ) -> Result<Vec<&Entry>, ReadError> {
         let mut statement = self.conn.prepare_cached(

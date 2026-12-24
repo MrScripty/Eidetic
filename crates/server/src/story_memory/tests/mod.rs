@@ -3,6 +3,7 @@ mod mcp;
 mod migration;
 mod reads;
 mod scale;
+mod service;
 mod tools;
 mod writes;
 
@@ -15,6 +16,7 @@ use super::facts::{Fact, Select, current, later};
 use super::order::StoryOrder;
 use super::read::Memory;
 use super::record::{self, FactOutcome};
+use super::scenes;
 use crate::history_store::{HistoryStoreError, RecordChangeOutcome};
 
 pub(crate) struct TempDir(pub std::path::PathBuf);
@@ -261,7 +263,7 @@ impl Story {
             placement,
             expected_event_id,
         });
-        record::set_placement(&mut self.conn, &command, 1)
+        scenes::set_placement(&mut self.conn, &command, 1)
     }
 
     fn rank(&self, scene: u32) -> (StoryOrder, usize) {

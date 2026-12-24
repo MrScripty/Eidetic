@@ -275,7 +275,7 @@ fn affected_scenes_stop_where_the_value_agrees_again() {
         scene: node(5),
         given: vec![moved],
     });
-    record::record_receipt(&mut story.conn, &receipt, 2).unwrap();
+    scenes::record_receipt(&mut story.conn, &receipt, 2).unwrap();
     assert_eq!(scenes(&story), [3, 4, 5]);
     let text = story
         .memory(|m| m.scenes_affected(&format!("F{moved}")))
