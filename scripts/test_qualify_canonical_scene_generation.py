@@ -21,12 +21,12 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
 
 def row(id, text):
     return ('script.document.main', 'segment.' + id, 'block.' + id,
-            '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 0, 1000, text)
+            '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', 0, 1000, 'action', text)
 
 
 def user(rows, extra=''):
-    return (driver.NOTES + "Mara, tagline: Mara's umbrella is blue.\n" + extra
-            + driver.HEADER + driver.shown_script(rows) + driver.SUFFIX)
+    return (driver.NOTES + "Mara, tagline: Mara's umbrella is blue.\n" + extra + '\n'
+            + driver.shown_script(rows) + '\n' + driver.SCENE)
 
 
 class CanonicalProviderTests(unittest.TestCase):
@@ -39,14 +39,16 @@ class CanonicalProviderTests(unittest.TestCase):
             with self.subTest(bad=bad[:100]):
                 self.assertFalse(driver.exact_context(bad, expected))
 
-    def test_consumed_rows_keep_identity_and_revisions(self):
+    def test_consumed_rows_keep_identity_revisions_and_kind(self):
         expected = [row('A', driver.A)]
         names = ('document_id', 'segment_id', 'block_id', 'revision_event_id',
-                 'segment_revision_event_id', 'start_ms', 'end_ms', 'text')
-        command = {'script_inputs': [dict(zip(names, item)) for item in expected]}
-        self.assertEqual(driver.consumed_rows(command), expected)
-        command['script_inputs'][0]['block_id'] = 'block.stale'
-        self.assertNotEqual(driver.consumed_rows(command), expected)
+                 'segment_revision_event_id', 'start_ms', 'end_ms', 'block_kind', 'text')
+        shown = dict(zip(names, expected[0]))
+        self.assertEqual(driver.consumed_rows({'script_inputs': [shown]}), expected)
+        for name in names:
+            with self.subTest(name=name):
+                changed = {'script_inputs': [{**shown, name: 'stale'}]}
+                self.assertNotEqual(driver.consumed_rows(changed), expected)
 
     def test_http_admission_keeps_invalid_requests_out_of_slots_and_pauses_second_generation(self):
         provider = driver.CanonicalProvider
@@ -65,7 +67,12 @@ class CanonicalProviderTests(unittest.TestCase):
             for bad in [user(second), user(first + [row('old', driver.OUTPUT)]), user(first, driver.OUTPUT)]:
                 self.assertEqual(send(bad)[0], 422)
             self.assertEqual(send(user(first), stream=False)[0], 422)
-            self.assertEqual(send(user(first))[0], 200)
+            # What planning settled must reach the prose, and only the scene that settled it.
+            provider.settles = ('S1', [])
+            self.assertEqual(send(user(first))[0], 422)
+            self.assertEqual(send(user(first, driver.SETTLED))[0], 200)
+            self.assertEqual(send(user(second, driver.SETTLED))[0], 422)
+            provider.settles = None
             self.assertEqual(send(user(second[::-1]))[0], 422)
             received = []
             pending = threading.Thread(target=lambda: received.append(send(user(second)))); pending.start()

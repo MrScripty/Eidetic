@@ -7,7 +7,6 @@ SQLite observations are read-only; loopback model responses are synthetic.
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
@@ -27,7 +26,7 @@ def relationship_prompt(user, system):
     return ('targeted screenplay update' in system and '"kind":"bible_edge"' in user
             and TRUST in user and DOUBT in user and EDGE_ID in user
             and f'profile.tagline: {bible.BLUE}' in user
-            and ui.MANUAL_TEXT in user and ui.PROPOSED_TEXT in user)
+            and ui.contains_scene(user, ui.MANUAL) and ui.PROPOSED_TEXT in user)
 
 
 class RelationshipProvider(bible.BibleFactProvider):
@@ -149,28 +148,6 @@ def stale_alert(application, observations=None):
     return visible_exact
 
 
-def begin_manual_draft(application, window):
-    block = ui.wait_for('manual source block', lambda: ui.screenplay_block(application, 'red umbrella'))
-    # The accepted target can scroll the manual card horizontally out of view.
-    # Reveal this exact card's button through native AT-SPI before pointer input.
-    ui.reveal_button(block, 'Edit', window)
-    draft = ui.wait_for('manual source editor', lambda: ui.editable(application, ui.MANUAL_TEXT))
-    ui.type_text(draft, window, bible.DRAFT)
-
-
-def cancel_manual_draft(application, window):
-    ui.wait_for('exact retained manual draft before explicit cancellation',
-                lambda: ui.reveal(application, lambda n:
-                    n.getState().contains(ui.pyatspi.STATE_EDITABLE)
-                    and ui.text_of(n) == bible.DRAFT))
-    application.clear_cache()
-    controls = [n for n in ui.walk(application) if n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-                and n.name == 'Cancel' and n.getState().contains(ui.pyatspi.STATE_ENABLED)]
-    if len(controls) != 1:
-        raise RuntimeError('Expected one unambiguous healthy manual draft Cancel control')
-    ui.reveal_button(application, 'Cancel', window)
-
-
 def inspect_saved_label(application, window, database, saved):
     ui.reveal_button(application, 'Edit relationship label ' + saved[4], window)
     field = ui.wait_for('exact saved label in native editor', lambda: ui.reveal(application,
@@ -181,37 +158,13 @@ def inspect_saved_label(application, window, database, saved):
     return field
 
 
-def expand_writing_area(application, window, evidence):
-    geometry = {key: int(value) for key, value in (line.split('=', 1) for line in
-        ui.command('xdotool', 'getwindowgeometry', '--shell', window).splitlines())}
-    def divider():
-        return ui.find(application,
-        lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and n.name == 'Resize panels'
-        and base.recovery.memory.is_editor_divider(tuple(n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)),
-            geometry['WIDTH'], geometry['HEIGHT']))
-    control = ui.wait_for('existing panel divider', divider)
-    before = tuple(control.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-    ui.click_control(control, window)
-    ui.command('xdotool', 'key', '--clearmodifiers', *(['Up'] * 7))
-    def expanded():
-        current = divider()
-        if current is None:
-            return None
-        bounds = tuple(current.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-        return bounds if bounds[1] < before[1] else None
-    after = ui.wait_for('supported expanded writing area', expanded)
-    evidence['bible_relationship']['writing_area_resize'] = {'before': list(before), 'after': list(after),
-        'supported_action': 'existing Resize panels keyboard Up'}
-
-
 def open_relationship_evidence(region, window):
     disclosure = ui.wait_for('original preview relationship disclosure', lambda: ui.reveal(region,
         lambda n: n.name == 'Relationships used for this preview'))
     # ANYWHERE may leave a fragmented summary partly outside the window.
     # Align the exact pending control before the unchanged strict pointer guard.
     disclosure.queryComponent().scrollTo(ui.pyatspi.SCROLL_TOP_LEFT)
-    geometry = {key: int(value) for key, value in (line.split('=', 1) for line in
-        ui.command('xdotool', 'getwindowgeometry', '--shell', window).splitlines())}
+    geometry = ui.window_geometry(window)
     def aligned():
         disclosure.clear_cache()
         bounds = tuple(disclosure.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
@@ -256,89 +209,63 @@ def inspect_bible_label(application, width, timeline_y):
 
 
 def readable_saved(application, window, evidence):
-    block = ui.wait_for('saved relationship screenplay', lambda: ui.screenplay_block(application, REPLACEMENT.splitlines()[-1]))
-    block.queryComponent().scrollTo(ui.pyatspi.SCROLL_TOP_LEFT)
-    geometry = {key: int(value) for key, value in (line.split('=', 1) for line in
-        ui.command('xdotool', 'getwindowgeometry', '--shell', window).splitlines())}
-    def exact_ranges():
-        application.clear_cache()
-        divider = ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels' and base.recovery.memory.is_editor_divider(
-                tuple(n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)), geometry['WIDTH'], geometry['HEIGHT']))
-        timeline = ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels' and n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)[2] >= geometry['WIDTH'] - 10)
-        if divider is None or timeline is None:
-            return None
-        top = tuple(divider.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-        frame = (top[0], top[1] + top[3], top[0] + top[2],
-            timeline.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)[1])
-        saved = next((n for n in ui.walk(application) if n.name == 'Screenplay block'
-            and any(REPLACEMENT.splitlines()[-1] in ui.text_of(child) for child in ui.walk(n))), None)
-        if saved is None:
-            return None
-        lines = [line for line in REPLACEMENT.splitlines() if line]
-        ranges = {}
-        for node in ui.walk(saved):
-            value = ui.text_of(node).strip()
-            if value not in lines or not ui.visible(node):
-                continue
-            try:
-                bounds = tuple(node.queryText().getRangeExtents(0, len(value), ui.pyatspi.XY_SCREEN))
-            except NotImplementedError:
-                continue
-            if base.recovery.memory.inside_writing_area(bounds, frame):
-                ranges[value] = list(bounds)
-        return {'bounds': list(frame), 'saved_text_ranges': ranges} if len(ranges) == len(lines) else None
-    observed = ui.wait_for('both exact saved screenplay lines inside writing area', exact_ranges)
-    evidence['bible_relationship']['label_accessibility_before_inspection'] = relationship_accessibility(application)
+    lines = REPLACEMENT.split('\n\n')
+    observed = ui.readable_lines(application, window, lines)
+    relationship = evidence['bible_relationship']
+    relationship['label_accessibility_before_inspection'] = relationship_accessibility(application)
     ui.reveal_button(application, 'Edit relationship label ' + DOUBT, window)
-    label = ui.wait_for('exact saved Bible label in bounded native editor',
-        lambda: inspect_bible_label(application, geometry['WIDTH'], observed['bounds'][3]))
+    label = ui.wait_for('exact saved Bible label in bounded native editor', lambda: inspect_bible_label(
+        application, ui.window_geometry(window)['WIDTH'], observed['bounds'][3]))
     # Sidebar inspection must also leave both saved screenplay glyph ranges visible.
-    observed = ui.wait_for('saved screenplay still readable during Bible inspection', exact_ranges)
-    evidence['bible_relationship']['label_accessibility_after_inspection'] = relationship_accessibility(application)
-    evidence['bible_relationship']['readable_canonical_bible_label'] = label
-    evidence['bible_relationship']['readable_final_actions'] = ['Resize panels keyboard Up', 'AT-SPI SCROLL_TOP_LEFT', 'native saved-label editor inspection without Save']
-    evidence['bible_relationship']['readable_final_screenplay'] = {'expected_saved_text': REPLACEMENT, **observed}
+    observed = ui.readable_lines(application, window, lines)
+    relationship['label_accessibility_after_inspection'] = relationship_accessibility(application)
+    relationship['readable_canonical_bible_label'] = label
+    relationship['readable_final_screenplay'] = {'expected_saved_text': REPLACEMENT, **observed}
 
 
 def relationship_flow(application, window, database, fixture, evidence, checkpoint, capture):
     a_id, b_id = fixture['a']['id'], fixture['b']['id']
-    a, b = ui.blocks(database, a_id)[0], ui.blocks(database, b_id)[0]
+    a, target = ui.blocks(database, a_id), ui.blocks(database, b_id)
     original = edge(database)
-    if original[4] != TRUST or b[1] != ui.PROPOSED_TEXT:
+    if (original[4] != TRUST or ui.saved_scene(database, a_id) != ui.MANUAL
+            or ui.saved_scene(database, b_id) != [('action', ui.PROPOSED_TEXT)]):
         raise RuntimeError('Unexpected relationship-flow starting canon')
+    b = target[0]
     dependencies = ui.query(database, 'SELECT d.id,r.target_revision_event_id FROM semantic_dependencies d '
         'JOIN semantic_dependency_revisions r ON r.dependency_id=d.id WHERE d.target_kind=\'bible_edge\' '
-        'AND d.target_id=? AND r.source_revision_event_id=?', (EDGE_ID, b[2]))
+        'AND d.target_id=? AND r.source_revision_event_id=?', (EDGE_ID, b.revision))
     if len(dependencies) != 1 or dependencies[0][1] != original[7]:
         raise RuntimeError('Accepted screenplay did not bind its actually supplied relationship')
     evidence['bible_relationship'] = {'original_edge': list(original), 'consumed_dependency': dependencies[0][0],
         'consumed_revision': dependencies[0][1], 'real_model': False}
-    begin_manual_draft(application, window)
+    drafted = bible.add_draft(application, window, database, a_id)
+    ui.bible_field(application, window, 'Mara', bible.BLUE)
     baseline = base.saved_script_and_placement(database)
     checkpoint('native exact relationship label edit; saved screenplay and draft retained')
     changed = edit_label(application, window, database, original, DOUBT)
     if base.saved_script_and_placement(database) != baseline:
         raise RuntimeError('Relationship edit changed saved screenplay or placement')
-    ui.wait_for('manual draft preserved after relationship refresh', lambda: ui.editable(application, bible.DRAFT))
-    ui.wait_for('relationship-specific downstream review', lambda: ui.reveal(application,
-        lambda n: 'Bible relationship changed.' in ui.text_of(n)))
+    if ui.blocks(database, a_id) != drafted:
+        raise RuntimeError('Relationship edit changed the saved manual draft')
+    bible.require_draft_on_page(application)
+    ui.select_clip(application, window, fixture['b']['name'])
+    ui.review_cause(application, window, 'Bible relationship changed.')
     evidence['bible_relationship'].update(edited_edge=list(changed), saved_scripts_and_placement_preserved=True,
         exact_manual_draft_preserved=True)
     inspect_saved_label(application, window, database, changed)
     capture('eidetic-relationship-review.png')
     ui.reveal_button(application, 'Cancel label edit', window)
-    # Explicitly cancel the healthy manual draft after proving refresh preservation.
-    cancel_manual_draft(application, window)
-    if ui.blocks(database, a_id)[0] != a:
-        raise RuntimeError('Explicit draft cancellation changed the saved manual source')
-    expand_writing_area(application, window, evidence)
+    # Take the draft back after proving that the refresh preserved it.
+    bible.undo_draft(application, window, database, a_id, a)
+    ui.select_clip(application, window, fixture['b']['name'])
+    ui.open_proposals(application, window)
+    # Writing and undoing the draft is also a change to that scene. Answer the relationship.
+    ui.choose_input_change(application, window, 'Bible relationship changed.')
     ui.reveal_button(application, 'Preview update', window)
-    pending = ui.wait_for('relationship preview persisted', lambda: next((r for r in proposals(database, b[0])
+    pending = ui.wait_for('relationship preview persisted', lambda: next((r for r in proposals(database, b.id)
         if r[1] == 'pending' and r[2] == REPLACEMENT), None))
     first = receipt(database, pending[0])
-    if first['bible_relationship_inputs'][0]['revision_event_id'] != changed[7] or ui.blocks(database, b_id)[0] != b:
+    if first['bible_relationship_inputs'][0]['revision_event_id'] != changed[7] or ui.blocks(database, b_id) != target:
         raise RuntimeError('Preview changed canon or rebound relationship custody')
     region = ui.wait_for('relationship preview native review', lambda: review_region(application, REPLACEMENT))
     open_relationship_evidence(region, window)
@@ -349,7 +276,7 @@ def relationship_flow(application, window, database, fixture, evidence, checkpoi
     capture('eidetic-relationship-preview.png')
     restored = edit_label(application, window, database, changed, TRUST)
     again = edit_label(application, window, database, restored, DOUBT)
-    if ui.blocks(database, a_id)[0] != a or ui.blocks(database, b_id)[0] != b:
+    if ui.blocks(database, a_id) != a or ui.blocks(database, b_id) != target:
         raise RuntimeError('Relationship ABA changed saved screenplay')
     before = base.recovery.database_snapshot(database)
     # This old preview is the sole pending proposal; explicit native acceptance must refuse it.
@@ -359,7 +286,7 @@ def relationship_flow(application, window, database, fixture, evidence, checkpoi
     ui.wait_for('exact stale relationship acceptance refusal', lambda: stale_alert(application, observations))
     after = base.recovery.database_snapshot(database)
     base.require_refusal_unchanged(before, after)
-    if (pending[0], 'pending', REPLACEMENT) not in proposals(database, b[0]):
+    if (pending[0], 'pending', REPLACEMENT) not in proposals(database, b.id):
         raise RuntimeError('Stale relationship preview lost pending custody')
     evidence['bible_relationship'].update(aba_edge=list(again), stale_refusal=STALE,
         database_before_refusal=before, database_after_refusal=after, stale_aba_refused_without_writes=True)
@@ -368,33 +295,33 @@ def relationship_flow(application, window, database, fixture, evidence, checkpoi
     # Reject only the obsolete preview, then request a fresh explicit review.
     region = ui.wait_for('original refused preview', lambda: review_region(application, REPLACEMENT))
     ui.reveal_button(region, 'Reject', window)
-    ui.wait_for('obsolete preview explicitly rejected', lambda: (pending[0], 'rejected', REPLACEMENT) in proposals(database, b[0]))
+    ui.wait_for('obsolete preview explicitly rejected', lambda: (pending[0], 'rejected', REPLACEMENT) in proposals(database, b.id))
+    ui.choose_input_change(application, window, 'Bible relationship changed.')
     ui.reveal_button(application, 'Preview update', window)
-    fresh = ui.wait_for('fresh relationship preview', lambda: next((r for r in proposals(database, b[0])
+    fresh = ui.wait_for('fresh relationship preview', lambda: next((r for r in proposals(database, b.id)
         if r[0] != pending[0] and r[1] == 'pending' and r[2] == REPLACEMENT), None))
     latest = receipt(database, fresh[0])
-    if latest['bible_relationship_inputs'][0]['revision_event_id'] != again[7] or ui.blocks(database, b_id)[0] != b:
+    if latest['bible_relationship_inputs'][0]['revision_event_id'] != again[7] or ui.blocks(database, b_id) != target:
         raise RuntimeError('Fresh relationship preview lacks original current read or replaced canon')
     evidence['bible_relationship']['fresh_preview_binding'] = latest
     checkpoint('fresh relationship revision in review; saved screenplay unchanged')
     capture('eidetic-relationship-fresh-preview.png')
     region = ui.wait_for('fresh exact pending screenplay review', lambda: review_region(application, REPLACEMENT))
     ui.reveal_button(region, 'Accept update', window)
-    saved = ui.wait_for('explicit accepted relationship screenplay', lambda: next((r for r in ui.blocks(database, b_id)
-        if r[1] == REPLACEMENT and r[2] != b[2]), None))
-    if ui.blocks(database, a_id)[0] != a or edge(database) != again:
+    saved = ui.wait_saved('explicit accepted relationship screenplay', database, b_id,
+        [('action', REPLACEMENT)])[0]
+    if saved.id != b.id or saved.revision == b.revision:
+        raise RuntimeError('Accept did not revise the reviewed saved block')
+    if ui.blocks(database, a_id) != a or edge(database) != again:
         raise RuntimeError('Acceptance altered manual screenplay or relationship canon')
     bindings = ui.query(database, 'SELECT r.target_revision_event_id FROM semantic_dependencies d '
         'JOIN semantic_dependency_revisions r ON r.dependency_id=d.id WHERE d.target_kind=\'bible_edge\' '
-        'AND d.target_id=? AND r.source_revision_event_id=?', (EDGE_ID, saved[2]))
+        'AND d.target_id=? AND r.source_revision_event_id=?', (EDGE_ID, saved.revision))
     if bindings != [(again[7],)]:
         raise RuntimeError('Acceptance did not refresh exact relationship consumption')
-    def review_cleared():
-        application.clear_cache()
-        return not any(n.name == 'Screenplay needs review' for n in ui.walk(application))
-    ui.wait_for('relationship needs-review cleared', review_cleared)
+    ui.wait_for('relationship needs-review cleared', lambda: ui.review_cleared(application))
     evidence['bible_relationship'].update(status='native_relationship_review_passed_with_synthetic_provider',
-        saved_screenplay_revision=saved[2], refreshed_relationship_revision=again[7],
+        saved_screenplay_revision=saved.revision, refreshed_relationship_revision=again[7],
         explicit_acceptance=True, exact_manual_source_preserved=True)
     checkpoint('explicit relationship acceptance replaces only reviewed screenplay')
     capture('eidetic-relationship-accepted.png')
@@ -404,8 +331,6 @@ def relationship_flow(application, window, database, fixture, evidence, checkpoi
 
 
 if __name__ == '__main__':
-    if not os.environ.get('EIDETIC_CAPTURE_SOURCE'):
-        raise SystemExit('An exact EIDETIC_CAPTURE_SOURCE is required')
     bible.BibleFactProvider = RelationshipProvider
     bible.AFTER_ACCEPTANCE = relationship_flow
     bible.main()

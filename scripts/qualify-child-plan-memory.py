@@ -14,8 +14,17 @@ bible = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bible)
 ui = bible.ui
 
-MIDNIGHT = 'INT. CAFE - NIGHT\n\nMara takes her blue umbrella.\nThe train leaves at midnight.\n\n'
-MORNING = 'INT. CAFE - NIGHT\n\nMara takes her blue umbrella.\nThe train leaves in the morning.\n\n'
+
+def retold(action, dialogue):
+    """The shared manual scene with its action and dialogue lines rewritten."""
+    changed = {'action': action, 'dialogue': dialogue}
+    return [(kind, changed.get(kind, text)) for kind, text in ui.MANUAL]
+
+
+MIDNIGHT = retold('Mara takes her blue umbrella.', 'The train leaves at midnight.')
+MORNING = retold('Mara takes her blue umbrella.', 'The train leaves in the morning.')
+REVIEW = 'Review proposed timeline children'
+STALE = 'Child plan story context changed; generate and review a fresh plan before accepting'
 
 
 class ChildProvider(bible.BibleFactProvider):
@@ -39,9 +48,9 @@ class ChildProvider(bible.BibleFactProvider):
                 self.rfile = original
             return
         user = next((m['content'] for m in body.get('messages', []) if m.get('role') == 'user'), '')
-        fresh = MORNING in user
+        fresh = ui.contains_scene(user, MORNING)
         kind = 'child_fresh' if fresh else 'child_initial'
-        valid = ((MORNING if fresh else MIDNIGHT) in user and ui.PROPOSED_TEXT in user
+        valid = ((fresh or ui.contains_scene(user, MIDNIGHT)) and ui.PROPOSED_TEXT in user
                  and f'profile.tagline: {bible.BLUE}' in user and body.get('stream') is False)
         with self.records_lock:
             accepted = valid and not any(r['kind'] == kind and r.get('accepted') for r in self.records)
@@ -64,96 +73,69 @@ class ChildProvider(bible.BibleFactProvider):
 
 
 
-def inside_writing_area(rect, frame):
-    x, y, width, height = rect
-    left, top, right, bottom = frame
-    return width > 0 and height > 0 and left <= x and top <= y and x + width <= right and y + height <= bottom
+def saved_plans(database, parent):
+    """Plans in the order they were saved. The app creates their table with the first one."""
+    if not ui.query(database, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='child_plans'"):
+        return []
+    return ui.query(database, 'SELECT id,status FROM child_plans WHERE parent_node_id=? ORDER BY rowid', (parent,))
 
 
-def readable_saved_screenplay(application, window, expected, evidence):
-    """Use existing resize keyboard controls and native scroll; never change CSS/text."""
-    geometry = {key: int(value) for key, value in (line.split('=', 1) for line in
-        ui.command('xdotool', 'getwindowgeometry', '--shell', window).splitlines())}
-    def editor_divider():
-        return ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels' and is_editor_divider(
-                tuple(n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN)), geometry['WIDTH'], geometry['HEIGHT']))
-    divider = ui.wait_for('native editor/script resize control', editor_divider)
-    before = tuple(divider.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-    ui.click_control(divider, window)
-    # The existing panel control handles Up with a 24px step and its own minimum.
-    ui.command('xdotool', 'key', '--clearmodifiers', *(['Up'] * 7))
-    def resized():
-        current = editor_divider()
-        if current is None:
-            return None
-        rect = tuple(current.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))
-        return rect if rect[1] < before[1] else None
-    after = ui.wait_for('script writing area enlarged through supported panel resize', resized)
-    block = ui.wait_for('canonical morning screenplay block', lambda: ui.screenplay_block(application, 'The train leaves in the morning.'))
-    block.queryComponent().scrollTo(ui.pyatspi.SCROLL_TOP_LEFT)
-    def visible_ranges():
-        application.clear_cache()
-        timeline_divider = ui.find(application, lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
-            and n.name == 'Resize panels'
-            and tuple(n.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))[2] >= geometry['WIDTH'] - 10)
-        if timeline_divider is None:
-            return None
-        bottom = tuple(timeline_divider.queryComponent().getExtents(ui.pyatspi.XY_SCREEN))[1]
-        frame = (after[0], after[1] + after[3], after[0] + after[2], bottom)
-        lines = [line for line in expected.splitlines() if line]
-        ranges = {}
-        # Freshly reacquire the saved, non-editing block after layout/scroll.
-        saved = next((n for n in ui.walk(application) if n.name == 'Screenplay block'
-            and any('The train leaves in the morning.' in ui.text_of(child) for child in ui.walk(n))), None)
-        if saved is None:
-            return None
-        for node in ui.walk(saved):
-            value = ui.text_of(node).strip()
-            if value not in lines or not ui.visible(node):
-                continue
-            try:
-                native = node.queryText()
-                rect = tuple(native.getRangeExtents(0, len(value), ui.pyatspi.XY_SCREEN))
-            except NotImplementedError:
-                continue
-            if inside_writing_area(rect, frame):
-                ranges[value] = list(rect)
-        evidence['readable_writing_area_observation'] = {'bounds': list(frame), 'saved_text_ranges': ranges}
-        return evidence['readable_writing_area_observation'] if len(ranges) == len(lines) else None
-    observed = ui.wait_for('all exact saved screenplay lines fully within the native writing area', visible_ranges)
-    evidence['readable_writing_area'] = {'supported_actions': ['Resize panels keyboard Up', 'AT-SPI SCROLL_TOP_LEFT'],
-        'editor_divider_before': list(before), 'editor_divider_after': list(after),
-        'expected_saved_text': expected, **observed, 'model_responses': 'synthetic localhost HTTP/SSE'}
+def plan_beats(application, window):
+    """Ask for a new plan of the selected scene's beats."""
+    ui.click_control(ui.wait_for('reachable scene child planning', lambda: ui.reveal(application,
+        lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON
+        and n.name in ('Plan beats with AI', 'Plan beats again')
+        and n.getState().contains(ui.pyatspi.STATE_ENABLED))), window)
 
 
-def is_editor_divider(rect, width, height):
-    x, y, w, h = rect
-    return x > 100 and w > width // 3 and 0 < h <= 10 and 0 < y < height // 2
+def review_proposal(application, name):
+    # WebKit exposes inline strong text within the list item's text range,
+    # not as an independently queryable exact-name object. Scope the read
+    # to the named review section.
+    section = ui.reveal(application, lambda n: n.name == REVIEW)
+    return section if section and any(name in ui.text_of(n) for n in ui.walk(section)) else None
+
+
+def review_closed(application):
+    application.clear_cache()
+    return not any(n.name == REVIEW for n in ui.walk(application))
+
+
+def list_saved_plans(application, window, name):
+    ui.reveal_button(application, 'Saved plans', window)
+    return ui.wait_for('saved timeline plans in real UI', lambda: ui.reveal(application,
+        lambda n: n.name == 'Saved timeline plans'
+        and any(name in ui.text_of(child) for child in ui.walk(n))))
+
+
+def reopen_only_plan(application, window, name):
+    """Open the scene's one pending plan from its saved list, never by generating again."""
+    section = list_saved_plans(application, window, name)
+    ui.reveal_button(section, 'Review plan 1', window)
+    return ui.wait_for('saved child proposal reopened', lambda: review_proposal(application, name))
+
 
 def child_flow(application, window, database, fixture, evidence, checkpoint, capture):
     a, b = fixture['a']['id'], fixture['b']['id']
-    original_b = ui.blocks(database, b)[0]
+    original_b = ui.blocks(database, b)
 
-    def manual_save(previous, text):
-        if ui.blocks(database, a)[0][1] != previous:
-            raise RuntimeError('Manual source differs from the expected exact saved bytes')
-        # ScriptView renders Fountain paragraphs separately; locate by the
-        # visible action, then require the full raw textarea and saved bytes.
-        excerpt = previous.splitlines()[2]
-        block = ui.wait_for('saved manual source block', lambda: ui.screenplay_block(application, excerpt))
-        ui.reveal_button(block, 'Edit', window)
-        field = ui.wait_for('exact existing source draft', lambda: ui.editable(application, previous))
-        ui.type_text(field, window, text)
-        draft = ui.wait_for('source draft block', lambda: ui.screenplay_block(application, text))
-        ui.reveal_button(draft, 'Save', window)
-        return ui.wait_for('exact new saved source screenplay', lambda: next((row for row in ui.blocks(database, a) if row[1] == text), None))
+    def manual_save(before, after):
+        """Rewrite the changed lines on the page; no other saved line may be revised."""
+        saved = ui.wait_saved('expected manual source', database, a, before)
+        for (_, old), (_, new) in zip(before, after):
+            if old != new:
+                ui.rewrite_line(application, window, old, new)
+        rows = ui.wait_saved('exact new saved source screenplay', database, a, after)
+        for old, new in zip(saved, rows):
+            if new.id != old.id or (new.revision != old.revision) != (new.text != old.text):
+                raise RuntimeError('Manual edit must revise the rewritten lines and no other')
+        return rows
 
     def children():
         return ui.query(database, 'SELECT id,name,content_json FROM nodes WHERE parent_id=? ORDER BY id', (b,))
 
     def plans():
-        return ui.query(database, 'SELECT id,status FROM child_plans WHERE parent_node_id=? ORDER BY rowid', (b,))
+        return saved_plans(database, b)
 
     def canonical_proposal(plan_id, name, departure):
         rows = ui.query(database, 'SELECT name,outline,location FROM child_plan_children WHERE plan_id=? ORDER BY child_index', (plan_id,))
@@ -164,37 +146,14 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
         return {'children': rows, 'references': references,
                 'raw_fixture_has_padded_name_trailing_outline_newline_empty_location_and_padded_blank_references': True}
 
-    def plan_beats():
-        control = ui.wait_for('reachable scene child planning', lambda: ui.reveal(application,
-            lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and n.name in ('Plan Beats', 'Replan Beats')
-            and n.getState().contains(ui.pyatspi.STATE_ENABLED)))
-        ui.click_control(control, window)
-
-    def review_proposal(name):
-        # WebKit exposes inline strong text within the list item's text range,
-        # not as an independently queryable exact-name object. Scope the read
-        # to the named review section, as the maintained screenplay locator does.
-        section = ui.reveal(application, lambda n: n.name == 'Review proposed timeline children')
-        if section is None:
-            return None
-        snapshot = [{'role': n.getRoleName(), 'name': n.name,
-                     'showing': ui.visible(n), 'text': ui.text_of(n)[:1000]}
-                    for n in ui.walk(section)]
-        evidence['native_child_review_accessibility'] = snapshot[:80]
-        return section if any(name in row['text'] for row in snapshot) else None
-
-    def select_target():
-        scene = ui.wait_for('selected target scene', lambda: ui.native_timeline_clip(application, fixture['b']['name'], window))
-        ui.click_control(scene[0], window, scene[1])
-
     checkpoint('manual screenplay save changes exact evidence for downstream timeline planning')
-    first = manual_save(ui.MANUAL_TEXT, MIDNIGHT)
-    select_target()
+    first = manual_save(ui.MANUAL, MIDNIGHT)
+    ui.select_clip(application, window, fixture['b']['name'])
     old_children = children()
-    plan_beats()
+    plan_beats(application, window)
     initial = ui.wait_for('pending screenplay-aware child plan', lambda: next((row for row in plans() if row[1] == 'pending'), None))
-    ui.wait_for('proposed timeline material visible', lambda: review_proposal('Midnight departure'))
-    if children() != old_children or ui.blocks(database, a)[0] != first or ui.blocks(database, b)[0] != original_b:
+    ui.wait_for('proposed timeline material visible', lambda: review_proposal(application, 'Midnight departure'))
+    if children() != old_children or ui.blocks(database, a) != first or ui.blocks(database, b) != original_b:
         raise RuntimeError('Child planning changed canonical timeline or screenplay before acceptance')
     evidence['child_planning'] = {'initial_plan_id': initial[0], 'pending_preserves_children_and_screenplay': True,
                                   'first_manual_edit': MIDNIGHT, 'real_model': False,
@@ -203,49 +162,49 @@ def child_flow(application, window, database, fixture, evidence, checkpoint, cap
     capture('eidetic-child-plan-pending.png')
 
     latest = manual_save(MIDNIGHT, MORNING)
-    # Editing the source block does not retarget the selected scene's proposal.
+    # The selected scene follows the caret, so go back and reopen the same saved plan.
+    ui.select_clip(application, window, fixture['b']['name'])
+    reopen_only_plan(application, window, 'Midnight departure')
     ui.reveal_button(application, 'Accept timeline plan', window)
     ui.wait_for('visible stale child plan refusal', lambda: ui.reveal(application,
-        lambda n: ui.text_of(n).strip() ==
-        'Child plan story context changed; generate and review a fresh plan before accepting'))
-    if plans()[0] != initial or children() != old_children or ui.blocks(database, a)[0] != latest or ui.blocks(database, b)[0] != original_b:
+        lambda n: ui.text_of(n).strip() == STALE))
+    if plans()[0] != initial or children() != old_children or ui.blocks(database, a) != latest or ui.blocks(database, b) != original_b:
         raise RuntimeError('Stale child acceptance changed canonical material or plan status')
     evidence['child_planning']['stale_acceptance_refused_and_pending_retained'] = True
     checkpoint('intervening manual screenplay edit refuses the old child plan')
     capture('eidetic-child-plan-refused.png')
 
-    plan_beats()
+    plan_beats(application, window)
     fresh = ui.wait_for('fresh pending child plan', lambda: next((row for row in plans() if row[0] != initial[0] and row[1] == 'pending'), None))
-    ui.wait_for('fresh proposed timeline material visible', lambda: review_proposal('Morning departure'))
+    ui.wait_for('fresh proposed timeline material visible', lambda: review_proposal(application, 'Morning departure'))
     evidence['child_planning']['fresh_canonical_proposal'] = canonical_proposal(fresh[0], 'Morning departure', 'morning')
     ui.reveal_button(application, 'Accept timeline plan', window)
     ui.wait_for('explicitly accepted new child plan', lambda: next((row for row in plans() if row == (fresh[0], 'applied')), None))
     accepted_children = ui.wait_for('canonical proposed child material', lambda: children() if any(row[1] == 'Morning departure' for row in children()) else None)
-    if ui.blocks(database, a)[0] != latest or ui.blocks(database, b)[0] != original_b or bible.fact(database)[0] != bible.BLUE:
+    if ui.blocks(database, a) != latest or ui.blocks(database, b) != original_b or bible.fact(database)[0] != bible.BLUE:
         raise RuntimeError('Child acceptance rewrote saved screenplay or Bible')
     evidence['child_planning'].update(status='native_child_plan_memory_passed_with_synthetic_http_fixture', fresh_plan_id=fresh[0], final_manual_edit=MORNING,
                                      accepted_children=accepted_children,
                                      explicit_timeline_acceptance_preserved_screenplay_and_bible=True)
-    def review_cleared():
-        application.clear_cache()
-        return not any(n.name == 'Review proposed timeline children' for n in ui.walk(application))
-    ui.wait_for('accepted child review cleared in the real UI', review_cleared)
-    ui.wait_for('child acceptance acknowledged and selected projection refreshed', lambda: ui.find(application,
-        lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and n.name == 'Replan Beats'
+    ui.wait_for('accepted child review cleared in the real UI', lambda: review_closed(application))
+    ui.wait_for('child acceptance acknowledged and selected projection refreshed', lambda: ui.reveal(application,
+        lambda n: n.getRole() == ui.pyatspi.ROLE_PUSH_BUTTON and n.name == 'Plan beats again'
         and n.getState().contains(ui.pyatspi.STATE_ENABLED)))
     rendered = ui.wait_for('accepted child in the native timeline',
-        lambda: ui.native_timeline_clip(application, 'Morning departure', window))
+        lambda: ui.timeline_clip(application, 'Morning departure'))
     evidence['child_planning'].update(review_cleared_in_ui=True,
         accepted_child_visible_in_native_timeline=True,
-        accepted_child_native_bounds=list(rendered[1]))
+        accepted_child_native_bounds=ui.bounds(rendered))
     checkpoint('fresh screenplay-aware timeline plan accepted explicitly')
     capture('eidetic-child-plan-accepted.png')
-    readable_saved_screenplay(application, window, MORNING, evidence)
-    if ui.blocks(database, a)[0] != latest or ui.blocks(database, b)[0] != original_b:
-        raise RuntimeError('Readable capture layout actions changed saved screenplay')
-    visible_beat = ui.wait_for('accepted beat remains visible after layout adjustment',
-        lambda: ui.native_timeline_clip(application, 'Morning departure', window))
-    evidence['readable_writing_area']['accepted_child_native_bounds'] = list(visible_beat[1])
+    readable = ui.readable_lines(application, window, [text for _, text in MORNING])
+    if ui.blocks(database, a) != latest or ui.blocks(database, b) != original_b:
+        raise RuntimeError('Scrolling the page changed saved screenplay')
+    visible_beat = ui.wait_for('accepted beat remains visible beside the page',
+        lambda: ui.timeline_clip(application, 'Morning departure'))
+    evidence['readable_writing_area'] = {'expected_saved_text': MORNING, **readable,
+        'accepted_child_native_bounds': ui.bounds(visible_beat),
+        'model_responses': 'synthetic localhost HTTP/SSE'}
     checkpoint('readable saved screenplay, Bible and accepted timeline together')
     capture('eidetic-story-memory-readable.png')
 

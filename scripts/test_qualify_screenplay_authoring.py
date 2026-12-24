@@ -34,10 +34,15 @@ def load_driver():
 driver = load_driver()
 
 
+def shown(scene):
+    """A scene as a prompt shows it: every saved line whole, on its own lines."""
+    return ''.join(f'\n{text}\n' for _, text in scene)
+
+
 class FixtureProviderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), driver.FixtureProvider)
+        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), driver.AuthoringProvider)
         cls.thread = threading.Thread(
             target=cls.server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         cls.thread.start()
@@ -49,11 +54,11 @@ class FixtureProviderTests(unittest.TestCase):
         cls.thread.join(timeout=2)
 
     def setUp(self):
-        driver.FixtureProvider.records.clear()
+        driver.AuthoringProvider.records.clear()
 
     def post(self, kind, context=None, stream=True):
         """Send production-shaped prompts to the actual HTTP fixture handler."""
-        expected = {'generation': driver.MANUAL_TEXT, 'preview': driver.EDITED_TEXT}
+        expected = {'generation': shown(driver.ui.MANUAL), 'preview': shown(driver.EDITED)}
         if context is None:
             context = expected[kind]
         system = 'Make a targeted screenplay update.' if kind == 'preview' else 'Write a scene.'
@@ -71,8 +76,8 @@ class FixtureProviderTests(unittest.TestCase):
             connection.close()
 
     def test_happy_path_streams_exact_fixture_text_and_records_acceptance(self):
-        expected = {'generation': driver.GENERATED_TEXT,
-                    'preview': driver.PROPOSED_TEXT}
+        expected = {'generation': driver.ui.GENERATED_TEXT,
+                    'preview': driver.ui.PROPOSED_TEXT}
         for kind, text in expected.items():
             with self.subTest(kind=kind):
                 status, content_type, body = self.post(kind)
@@ -83,64 +88,77 @@ class FixtureProviderTests(unittest.TestCase):
                 actual = ''.join(json.loads(event.removeprefix('data: '))
                                  ['choices'][0]['delta']['content'] for event in events[:-1])
                 self.assertEqual(actual, text)
-                self.assertEqual(driver.FixtureProvider.records[-1], {
+                self.assertEqual(driver.AuthoringProvider.records[-1], {
                     'kind': kind, 'contains_exact_expected_context': True,
                     'stream': True, 'real_model': False, 'accepted': True,
                 })
-        driver.require_accepted_preview(driver.FixtureProvider.records)
+        driver.ui.require_accepted_preview(driver.AuthoringProvider.records)
 
     def test_rejected_context_does_not_consume_kind_or_two_acceptance_limit(self):
         for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind, context='Incorrect context')[0], 422)
                 self.assertEqual(self.post(kind)[0], 200)
-        records = driver.FixtureProvider.records
+        records = driver.AuthoringProvider.records
         self.assertEqual(len(records), 4)
         self.assertEqual([r['accepted'] for r in records], [False, True] * 2)
         self.assertEqual([r['contains_exact_expected_context'] for r in records],
                          [False, True] * 2)
-        driver.require_accepted_preview(records)
+        driver.ui.require_accepted_preview(records)
 
     def test_non_streaming_requests_are_rejected_without_poisoning_valid_retry(self):
         for stream in (False, 1, 'true', None):
             with self.subTest(stream=stream):
                 self.assertEqual(self.post('generation', stream=stream)[0], 422)
-                self.assertIs(driver.FixtureProvider.records[-1]['accepted'], False)
-                self.assertIs(driver.FixtureProvider.records[-1]['stream'], False)
-                self.assertIs(driver.FixtureProvider.records[-1]['contains_exact_expected_context'], True)
+                self.assertIs(driver.AuthoringProvider.records[-1]['accepted'], False)
+                self.assertIs(driver.AuthoringProvider.records[-1]['stream'], False)
+                self.assertIs(driver.AuthoringProvider.records[-1]['contains_exact_expected_context'], True)
         self.assertEqual(self.post('generation')[0], 200)
-        self.assertEqual(len(driver.FixtureProvider.records), 5)
-        self.assertIs(driver.FixtureProvider.records[-1]['accepted'], True)
+        self.assertEqual(len(driver.AuthoringProvider.records), 5)
+        self.assertIs(driver.AuthoringProvider.records[-1]['accepted'], True)
 
-    def test_planning_is_finished_and_takes_no_slot(self):
-        body = {'stream': False, 'tools': [], 'messages': [{'role': 'user', 'content': 'Plan'}]}
-        connection = HTTPConnection(*self.server.server_address, timeout=5)
-        connection.request('POST', '/v1/chat/completions', json.dumps(body),
-                           {'Content-Type': 'application/json'})
-        response = connection.getresponse()
-        reply = json.loads(response.read())
-        connection.close()
-        call = reply['choices'][0]['message']['tool_calls'][0]['function']
-        self.assertEqual((response.status, call['name']), (200, 'finish'))
-        self.assertEqual(driver.FixtureProvider.records, [])
+    def test_planning_is_answered_apart_from_the_prose_records(self):
+        provider = driver.AuthoringProvider
+        provider.planning.clear()
+        tools = [{'function': {'name': name}} for name in ('look_up', 'record_facts', 'finish')]
+        def plan(messages):
+            connection = HTTPConnection(*self.server.server_address, timeout=5)
+            connection.request('POST', '/v1/chat/completions',
+                               json.dumps({'stream': False, 'tools': tools, 'messages': messages}),
+                               {'Content-Type': 'application/json'})
+            reply = json.loads(connection.getresponse().read())
+            connection.close()
+            return reply['choices'][0]['message']['tool_calls'][0]['function']
+        with self.assertRaisesRegex(RuntimeError, 'not planned to the end'):
+            driver.ui.require_planned_scene()
+        with patch.object(provider, 'settles', ('S2', [{'about': 'Mara'}])):
+            first = plan([{'role': 'user', 'content': 'Plan'}])
+            self.assertEqual((first['name'], json.loads(first['arguments'])),
+                             ('record_facts', {'scene': 'S2', 'facts': [{'about': 'Mara'}]}))
+            with self.assertRaisesRegex(RuntimeError, 'not planned to the end'):
+                driver.ui.require_planned_scene()
+            self.assertEqual(plan([{'role': 'tool', 'content': 'Saved'}])['name'], 'finish')
+        driver.ui.require_planned_scene()
+        self.assertEqual(plan([{'role': 'user', 'content': 'Plan'}])['name'], 'finish')
+        self.assertEqual(provider.records, [])
 
     def test_accepted_kind_duplicates_stay_rejected_and_preserved(self):
         for kind in ('generation', 'preview'):
             with self.subTest(kind=kind):
                 self.assertEqual(self.post(kind)[0], 200)
                 self.assertEqual(self.post(kind)[0], 422)
-        records = driver.FixtureProvider.records
+        records = driver.AuthoringProvider.records
         self.assertEqual([r['accepted'] for r in records], [True, False] * 2)
         self.assertTrue(all(r['contains_exact_expected_context'] for r in records))
         with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):
-            driver.require_accepted_preview(records)
+            driver.ui.require_accepted_preview(records)
 
     def test_rejected_preview_cannot_qualify_without_an_accepted_preview(self):
-        self.assertEqual(self.post('preview', context=driver.MANUAL_TEXT)[0], 422)
+        self.assertEqual(self.post('preview', context=shown(driver.ui.MANUAL))[0], 422)
         with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):
-            driver.require_accepted_preview(driver.FixtureProvider.records)
+            driver.ui.require_accepted_preview(driver.AuthoringProvider.records)
         self.assertEqual(self.post('preview')[0], 200)
-        driver.require_accepted_preview(driver.FixtureProvider.records)
+        driver.ui.require_accepted_preview(driver.AuthoringProvider.records)
 
     def test_preview_guard_requires_explicit_acceptance_on_latest_record(self):
         invalid_records = ([], [{'kind': 'preview'}],
@@ -152,14 +170,14 @@ class FixtureProviderTests(unittest.TestCase):
         for records in invalid_records:
             with self.subTest(records=records):
                 with self.assertRaisesRegex(RuntimeError, 'production HTTP provider client'):
-                    driver.require_accepted_preview(records)
-        driver.require_accepted_preview([{'kind': 'preview', 'accepted': True}])
+                    driver.ui.require_accepted_preview(records)
+        driver.ui.require_accepted_preview([{'kind': 'preview', 'accepted': True}])
 
     def test_concurrent_duplicates_accept_only_one_request(self):
         with ThreadPoolExecutor(max_workers=6) as pool:
             statuses = list(pool.map(lambda _: self.post('generation')[0], range(6)))
         self.assertEqual(sorted(statuses), [200] + [422] * 5)
-        records = driver.FixtureProvider.records
+        records = driver.AuthoringProvider.records
         self.assertEqual(len(records), 6)
         self.assertEqual(sum(r['accepted'] for r in records), 1)
 

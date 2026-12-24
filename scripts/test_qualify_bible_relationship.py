@@ -22,6 +22,11 @@ with patch.dict(sys.modules, {'pyatspi': ModuleType('pyatspi'), 'gi': ModuleType
     spec.loader.exec_module(driver)
 
 
+def shown(scene):
+    """A scene as a prompt shows it: every saved line whole, on its own lines."""
+    return ''.join(f'\n{text}\n' for _, text in scene)
+
+
 class RelationshipProviderTests(unittest.TestCase):
     def setUp(self):
         driver.RelationshipProvider.records = []
@@ -38,7 +43,7 @@ class RelationshipProviderTests(unittest.TestCase):
     def prompt(self):
         return '\n'.join((driver.TRUST, driver.DOUBT, driver.EDGE_ID,
             '"kind":"bible_edge"', f'profile.tagline: {driver.bible.BLUE}',
-            driver.ui.MANUAL_TEXT, driver.ui.PROPOSED_TEXT))
+            shown(driver.ui.MANUAL), driver.ui.PROPOSED_TEXT))
 
     def request(self, user, system='targeted screenplay update', stream=True):
         request = Request(f'http://127.0.0.1:{self.server.server_port}/v1/chat/completions',
@@ -62,7 +67,7 @@ class RelationshipProviderTests(unittest.TestCase):
             self.request(self.prompt())
 
     def test_missing_relationship_or_exact_manual_evidence_cannot_qualify(self):
-        for absent in [driver.TRUST, driver.DOUBT, driver.EDGE_ID, driver.ui.MANUAL_TEXT,
+        for absent in [driver.TRUST, driver.DOUBT, driver.EDGE_ID, driver.ui.MANUAL[1][1],
                        driver.ui.PROPOSED_TEXT]:
             with self.assertRaises(HTTPError):
                 self.request(self.prompt().replace(absent, ''))
@@ -164,48 +169,6 @@ class NativeControlTests(unittest.TestCase):
             self.assertFalse(driver.pending_review(article, 'Another screenplay'))
             accept.getState.return_value.contains.return_value = False
             self.assertFalse(driver.pending_review(article, driver.REPLACEMENT))
-
-    def test_manual_card_edit_reveals_its_own_button_before_exact_draft_input(self):
-        application, window, block, field = object(), 'owned-window', object(), object()
-        with patch.object(driver.ui, 'wait_for', side_effect=lambda _, check: check()), \
-                patch.object(driver.ui, 'screenplay_block', return_value=block), \
-                patch.object(driver.ui, 'editable', return_value=field), \
-                patch.object(driver.ui, 'reveal_button') as reveal, \
-                patch.object(driver.ui, 'click_button', side_effect=AssertionError('Offscreen input is forbidden')), \
-                patch.object(driver.ui, 'type_text') as type_text:
-            driver.begin_manual_draft(application, window)
-        reveal.assert_called_once_with(block, 'Edit', window)
-        type_text.assert_called_once_with(field, window, driver.bible.DRAFT)
-
-    def test_draft_cancel_requires_exact_draft_and_unique_enabled_native_control(self):
-        from unittest.mock import Mock
-        application, field = Mock(), Mock()
-        field.getState.return_value.contains.return_value = True
-        cancel = Mock(name='native-cancel')
-        cancel.name = 'Cancel'
-        cancel.getRole.return_value = 42
-        cancel.getState.return_value.contains.return_value = True
-        with patch.object(driver.ui.pyatspi, 'ROLE_PUSH_BUTTON', 42, create=True), \
-                patch.object(driver.ui.pyatspi, 'STATE_ENABLED', 'enabled', create=True), \
-                patch.object(driver.ui.pyatspi, 'STATE_EDITABLE', 'editable', create=True), \
-                patch.object(driver.ui, 'wait_for', side_effect=lambda _, check: check()), \
-                patch.object(driver.ui, 'editable', side_effect=AssertionError('Visible-only draft lookup is forbidden')), \
-                patch.object(driver.ui, 'text_of', return_value=driver.bible.DRAFT) as text_of, \
-                patch.object(driver.ui, 'reveal', side_effect=lambda _, predicate: field if predicate(field) else None) as draft_reveal, \
-                patch.object(driver.ui, 'walk', return_value=[cancel]) as walk, \
-                patch.object(driver.ui, 'reveal_button') as reveal:
-            driver.cancel_manual_draft(application, 'owned-window')
-            draft_reveal.assert_called_once()
-            predicate = draft_reveal.call_args.args[1]
-            text_of.return_value = 'Lookalike draft'
-            self.assertFalse(predicate(field))
-            text_of.return_value = driver.bible.DRAFT
-            reveal.assert_called_once_with(application, 'Cancel', 'owned-window')
-            reveal.reset_mock()
-            walk.return_value = [cancel, cancel]
-            with self.assertRaisesRegex(RuntimeError, 'unambiguous'):
-                driver.cancel_manual_draft(application, 'owned-window')
-            reveal.assert_not_called()
 
 
 if __name__ == '__main__':

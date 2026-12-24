@@ -23,7 +23,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      EIDETIC_CAPTURE_SOURCE: 9c95a9714e8be5c2be71fd62ff049d71092ad8b3
+      EIDETIC_CAPTURE_SOURCE: f58830b94aced14dd85638b9b6ac3dd8aa4b650f
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +33,7 @@ jobs:
         run: |
           git merge-base --is-ancestor "$EIDETIC_CAPTURE_SOURCE" HEAD
           python3 - <<'PY'
-          import os, subprocess
+          import fnmatch, os, subprocess
           allowed = {
               '.github/workflows/child-plan-review-repairs-native.yml',
               'scripts/qualify-bible-fact-propagation.py',
@@ -45,10 +45,16 @@ jobs:
               'docs/reports/story-memory-integration-readiness-manifest.json',
               'docs/plans/agent-story-workflows/execution-ledger.md',
               'docs/plans/agent-story-workflows/plan.md',
+              'scripts/native_driver.py',
+              'scripts/test_qualify_native_driver.py',
+              'scripts/test_qualify_bible_fact_propagation.py',
           }
           changed = set(subprocess.check_output([
               'git', 'diff', '--name-only', os.environ['EIDETIC_CAPTURE_SOURCE'], 'HEAD'
           ], text=True).splitlines())
+          # The native workflows pin one source, so their pins move together.
+          changed = {path for path in changed
+                     if not fnmatch.fnmatch(path, '.github/workflows/*-native.yml')}
           if changed - allowed:
               raise SystemExit('Application source differs from the reviewed capture source')
           PY
