@@ -9,6 +9,8 @@ export const timelineState = $state<{
   scrollX: number;
   /** Measured width of the timeline viewport container. */
   viewportWidth: number;
+  /** Length of the open project's timeline. */
+  durationMs: number;
   /** Playhead position in milliseconds. */
   playheadMs: number;
   /** Active editing tool. */
@@ -19,6 +21,7 @@ export const timelineState = $state<{
   zoom: 1.0,
   scrollX: 0,
   viewportWidth: 0,
+  durationMs: TIMELINE.DEFAULT_DURATION_MS,
   playheadMs: 0,
   activeTool: 'select',
   snapping: true,
@@ -43,7 +46,7 @@ export function rangeWidth(range: TimeRange): number {
 
 /** Total timeline width in pixels at current zoom. */
 export function totalWidth(): number {
-  return TIMELINE.DURATION_MS * TIMELINE.DEFAULT_PX_PER_MS * timelineState.zoom;
+  return timelineState.durationMs * TIMELINE.DEFAULT_PX_PER_MS * timelineState.zoom;
 }
 
 /** Zoom to a new level, keeping the playhead at the same viewport position. */
@@ -62,7 +65,7 @@ export function zoomTo(newZoom: number): void {
 export function zoomToFit(): void {
   if (timelineState.viewportWidth <= 0) return;
   timelineState.zoom =
-    timelineState.viewportWidth / (TIMELINE.DURATION_MS * TIMELINE.DEFAULT_PX_PER_MS);
+    timelineState.viewportWidth / (timelineState.durationMs * TIMELINE.DEFAULT_PX_PER_MS);
   timelineState.scrollX = 0;
 }
 

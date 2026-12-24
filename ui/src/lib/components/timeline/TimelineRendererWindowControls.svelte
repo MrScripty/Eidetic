@@ -43,61 +43,66 @@
 </script>
 
 <div class="timeline-renderer-controls" aria-label="Timeline renderer window">
-  <span class="timeline-renderer-status" class:active={running}>{statusLabel}</span>
+  {#if running || status?.last_error}
+    <span class="timeline-renderer-status" class:active={running}>{statusLabel}</span>
+  {/if}
   {#if error}
     <span class="timeline-renderer-error">{error}</span>
   {/if}
-  <button
-    type="button"
-    class="tl-btn"
-    title={openControl.label}
-    aria-label={openControl.label}
-    disabled={openControl.disabled}
-    onclick={() => run(openTimelineRenderer)}
-  >
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
-      <rect x="2" y="3" width="10" height="8" rx="1" stroke-width="1.4" />
-      <path d="M4 6h6M4 8h4" stroke-width="1.4" stroke-linecap="round" />
-    </svg>
-  </button>
-  <button
-    type="button"
-    class="tl-btn"
-    title={refreshControl.label}
-    aria-label={refreshControl.label}
-    disabled={refreshControl.disabled}
-    onclick={() => run(getTimelineRendererStatus)}
-  >
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
-      <path d="M11 4.5A4.5 4.5 0 103.5 10" stroke-width="1.4" stroke-linecap="round" />
-      <path d="M11 2v2.5H8.5" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  </button>
-  <button
-    type="button"
-    class="tl-btn"
-    title={focusControl.label}
-    aria-label={focusControl.label}
-    disabled={focusControl.disabled}
-    onclick={() => run(focusTimelineRenderer)}
-  >
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
-      <path d="M7 2v10M2 7h10" stroke-width="1.4" stroke-linecap="round" />
-      <circle cx="7" cy="7" r="3" stroke-width="1.3" />
-    </svg>
-  </button>
-  <button
-    type="button"
-    class="tl-btn"
-    title={closeControl.label}
-    aria-label={closeControl.label}
-    disabled={closeControl.disabled}
-    onclick={() => run(closeTimelineRenderer)}
-  >
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
-      <path d="M4 4l6 6M10 4l-6 6" stroke-width="1.5" stroke-linecap="round" />
-    </svg>
-  </button>
+  {#if !running}
+    <button
+      type="button"
+      class="tl-btn"
+      title={openControl.label}
+      aria-label={openControl.label}
+      disabled={openControl.disabled}
+      onclick={() => run(openTimelineRenderer)}
+    >
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
+        <rect x="2" y="3" width="10" height="8" rx="1" stroke-width="1.4" />
+        <path d="M4 6h6M4 8h4" stroke-width="1.4" stroke-linecap="round" />
+      </svg>
+    </button>
+  {:else}
+    <button
+      type="button"
+      class="tl-btn"
+      title={refreshControl.label}
+      aria-label={refreshControl.label}
+      disabled={refreshControl.disabled}
+      onclick={() => run(getTimelineRendererStatus)}
+    >
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
+        <path d="M11 4.5A4.5 4.5 0 103.5 10" stroke-width="1.4" stroke-linecap="round" />
+        <path d="M11 2v2.5H8.5" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="tl-btn"
+      title={focusControl.label}
+      aria-label={focusControl.label}
+      disabled={focusControl.disabled}
+      onclick={() => run(focusTimelineRenderer)}
+    >
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
+        <path d="M7 2v10M2 7h10" stroke-width="1.4" stroke-linecap="round" />
+        <circle cx="7" cy="7" r="3" stroke-width="1.3" />
+      </svg>
+    </button>
+    <button
+      type="button"
+      class="tl-btn"
+      title={closeControl.label}
+      aria-label={closeControl.label}
+      disabled={closeControl.disabled}
+      onclick={() => run(closeTimelineRenderer)}
+    >
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor">
+        <path d="M4 4l6 6M10 4l-6 6" stroke-width="1.5" stroke-linecap="round" />
+      </svg>
+    </button>
+  {/if}
 </div>
 
 <style>

@@ -30,7 +30,7 @@
 
 {#if recoverable}
   <button type="button" disabled={busy || uncertain || plan != null} onclick={onrecover}>
-    {reading ? 'Loading saved timeline plans…' : 'Review saved timeline plans'}
+    {reading ? 'Loading saved plans' : 'Saved plans'}
   </button>
 {/if}
 {#if savedPlans != null && !plan}

@@ -18,7 +18,7 @@
   );
 </script>
 
-<label class="section-label" for={`notes-${node.node_id}`}>Notes</label>
+<label class="section-label" for={`notes-${node.node_id}`}>Note: what happens here</label>
 <textarea
   id={`notes-${node.node_id}`}
   class="notes-input"
@@ -28,54 +28,64 @@
     draft.state.notes = event.currentTarget.value;
     draft.state.saved = false;
   }}
+  onblur={() => {
+    if (dirty && !changed && !draft.state.uncertain && !draft.state.error) void draft.apply();
+  }}
   disabled={node.locked || !draft.state.base || draft.state.busy || draft.state.uncertain}
 ></textarea>
-<div class="notes-actions">
-  <button
-    type="button"
-    class="notes-save"
-    onclick={() => void draft.apply()}
-    disabled={(node.locked && !draft.state.uncertain) ||
-      draft.state.busy ||
-      !draft.state.base ||
-      (!draft.state.uncertain && (!dirty || changed))}
-  >
-    {draft.state.busy ? 'Saving…' : draft.state.uncertain ? 'Retry exact save' : 'Save Notes'}
-  </button>
-  <button
-    type="button"
-    onclick={() => void draft.reload()}
-    disabled={draft.state.busy || draft.state.uncertain}
-  >
-    {dirty ? 'Discard draft and read saved Notes' : 'Read saved Notes'}
-  </button>
-</div>
-{#if dirty}<p class="notes-status" role="status">
-    Unsaved Notes draft. Kept while you switch clips or panels in this project session.
-  </p>{/if}
-{#if draft.state.saved}<p class="notes-status" role="status">Notes saved.</p>{/if}
+<!-- One line that is always there, so saving never moves the controls below. -->
+<p class="notes-status" role="status">
+  {#if draft.state.busy}
+    Saving
+  {:else if draft.state.uncertain}
+    The note may not be saved. Retry before you change it.
+  {:else if dirty && node.locked}
+    This clip is locked. Unlock it to save the note.
+  {:else if dirty}
+    Not saved yet. The note is saved when you leave this field.
+  {:else if draft.state.saved}
+    Saved
+  {:else}
+    Ctrl+I moves between the page and this note.
+  {/if}
+</p>
+{#if draft.state.error}<p class="error-banner" role="alert">{draft.state.error}</p>{/if}
 {#if changed}
   <p class="error-banner" role="alert">
-    Saved Notes changed since this draft was read. Your draft is kept.
+    The saved note changed since you started this one. Yours is still here.
   </p>
-  <details>
-    <summary>Current saved Notes</summary>
+  <details open>
+    <summary>Saved note</summary>
     <pre>{draft.state.current?.notes}</pre>
   </details>
 {/if}
-{#if draft.state.uncertain}<p class="notes-status" role="status">
-    Save completion is uncertain. Retry the original save before discarding this draft.
-  </p>{/if}
-{#if draft.state.error}<p class="error-banner" role="alert">{draft.state.error}</p>{/if}
+{#if (changed && dirty) || draft.state.uncertain || draft.state.error}
+  <div class="notes-actions">
+    <button
+      type="button"
+      onclick={() => void draft.apply()}
+      disabled={(node.locked && !draft.state.uncertain) ||
+        draft.state.busy ||
+        !draft.state.base ||
+        (!draft.state.uncertain && (!dirty || changed))}
+      >{draft.state.uncertain ? 'Retry this save' : 'Save note'}</button
+    >
+    <button
+      type="button"
+      onclick={() => void draft.reload()}
+      disabled={draft.state.busy || draft.state.uncertain}>Use the saved note</button
+    >
+  </div>
+{/if}
 
 <style>
   .notes-actions {
     display: flex;
     gap: 0.5rem;
     flex-wrap: wrap;
-    margin-top: 0.5rem;
   }
   .notes-status {
+    margin: 4px 0 0;
     font-size: 0.8rem;
     color: var(--color-text-secondary);
   }
@@ -91,10 +101,6 @@
   button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-  }
-  .notes-save {
-    border-color: var(--color-accent);
-    color: var(--color-accent);
   }
   pre {
     white-space: pre-wrap;

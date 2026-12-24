@@ -10,13 +10,13 @@
   import { colorToHex } from '$lib/storyArcTypes.js';
   import { TIMELINE } from '$lib/timelineTypes.js';
   import { xToTime, timeToX, timelineState } from '$lib/stores/timeline.svelte.js';
-  import { editorState, startGeneration } from '$lib/stores/editor.svelte.js';
+  import { editorState } from '$lib/stores/editor.svelte.js';
+  import { deleteClip } from '$lib/stores/clipDeletion.js';
+  import { generateScene } from '$lib/stores/generation.js';
   import { storyArcProjectionState } from '$lib/stores/storyArcProjection.svelte.js';
-  import { generateContent } from '$lib/api.js';
   import { notify } from '$lib/stores/notifications.svelte.js';
   import {
     applyCreateTimelineNodeCommand,
-    applyDeleteTimelineNodeCommand,
     applySplitTimelineNodeCommand,
     applyTimelineNodeRangeCommand,
     getCachedTimelineRenderModel,
@@ -63,7 +63,7 @@
   });
 
   function nodeBounds(clip: TimelineRenderModelClip): { left: number; right: number } {
-    if (!renderModel) return { left: 0, right: TIMELINE.DURATION_MS };
+    if (!renderModel) return { left: 0, right: timelineState.durationMs };
     const bounds = adjacentTimelineRenderClipBounds(renderModel, clip);
     return { left: bounds.left_ms, right: bounds.right_ms };
   }
@@ -127,8 +127,7 @@
     if (!regenPromptNodeId) return;
     const nodeId = regenPromptNodeId;
     regenPromptNodeId = null;
-    startGeneration(nodeId);
-    await generateContent(nodeId);
+    await generateScene(nodeId);
   }
 
   function dismissRegenPrompt() {
@@ -136,13 +135,8 @@
   }
 
   async function handleDelete(nodeId: string) {
-    if (editorState.selectedNodeId === nodeId) {
-      editorState.selectedNodeId = null;
-      editorState.selectedLevel = null;
-      void refreshSelectedNodeEditorProjection(null).catch(() => {});
-    }
     try {
-      await applyDeleteTimelineNodeCommand({ node_id: nodeId });
+      await deleteClip(nodeId);
     } catch (e) {
       notify('error', `Delete failed: ${e instanceof Error ? e.message : 'unknown error'}`);
     }
@@ -189,7 +183,7 @@
     const timeMs = xToTime(localX + timelineState.scrollX);
     const defaultDuration = 60_000;
     const startMs = Math.max(0, Math.round(timeMs - defaultDuration / 2));
-    const endMs = Math.min(startMs + defaultDuration, TIMELINE.DURATION_MS);
+    const endMs = Math.min(startMs + defaultDuration, timelineState.durationMs);
     try {
       await applyCreateTimelineNodeCommand({
         parent_id: null,

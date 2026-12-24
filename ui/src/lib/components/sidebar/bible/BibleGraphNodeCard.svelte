@@ -53,6 +53,7 @@
   }
 
   .node-card:hover {
+    --color-text-muted: var(--color-text-secondary);
     background: var(--color-bg-hover);
   }
 
@@ -87,7 +88,7 @@
   }
 
   .system-badge {
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
     background: var(--color-bg-elevated);
     padding: 1px 5px;
     border-radius: 8px;

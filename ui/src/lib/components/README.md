@@ -1,12 +1,14 @@
 # ui/src/lib/components
 
 ## Purpose
-This directory groups Eidetic’s reusable frontend feature components by UI concern: editor, layout, sidebar panels, and timeline rendering.
+This directory groups Eidetic’s reusable frontend feature components by UI concern: pages, scene details, layout, sidebar panels, and timeline rendering.
 
 ## Contents
 | File/Folder | Description |
 |-------------|-------------|
-| `editor/` | Beat editing, script editing, and AI-generation UI. |
+| `pages/` | The screenplay pages, find bar, footer and scene list. |
+| `editor/` | Scene details: note, AI writing, planning, timing and review. |
+| `common/` | Menu, confirmation and shortcut dialogs shared by the shell. |
 | `layout/` | Application shell, panel layout, and splash/toast chrome. |
 | `sidebar/` | Sidebar panels for arcs, AI config, references, and bible data. |
 | `timeline/` | Timeline rendering and clip-level interaction components. |

@@ -11,6 +11,7 @@ This directory holds the shared frontend surface for the Eidetic UI: typed API c
 | `types.ts`                 | Shared TypeScript mirrors of core timeline, story, and UI layout contracts.                      |
 | `bibleGraphSchemaTypes.ts` | Focused TypeScript mirrors for backend-owned bible graph schema projection shapes.               |
 | `api.ts`                   | Tauri command helpers for project, references, AI, models, export, and persistence operations.   |
+| `pages/` | The page editor's document, commands, saving and page marks. |
 | `projectModified.ts` | Formats persisted Unix-second modification timestamps with a readable unknown-date fallback. |
 | `projectModified.test.ts` | Covers backend timestamp compatibility and invalid metadata. |
 | `desktopTransport.ts`      | Tauri IPC detection and command invocation helpers for desktop-hosted frontend code.             |
@@ -188,7 +189,7 @@ Decision: keep Preview update and Accept update as the existing explicit review
 boundary, preserving unrelated author drafts and backend source/version custody.
 
 
-`removeScriptBlock` carries the captured block revision and stable command ID through native transport. It shares the screenplay projection response with create/edit commands.
+`reviseScene` and `startScene` are the only screenplay writes the interface sends. Each carries every line of a scene, the block revisions it was based on and a stable command ID.
 
 Timeline title transport carries exact text and its owned field read to the
 canonical native rename command; it does not use generic sparse object fields.

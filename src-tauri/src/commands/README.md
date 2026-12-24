@@ -41,19 +41,14 @@ backend services or command services.
   backend state.
 
 ## Invariants
-- `command_script_block_create` forwards captured source placement, kind and
-  exact text to the host-neutral creation service; IDs, append ordering, history
-  and project-session admission remain backend-owned.
-- `command_script_scene_revise` and `command_script_scene_start` save whole scenes.
-  They forward every line and the revisions it was based on; IDs, locks, provenance
-  and history remain backend-owned.
+- `command_script_scene_revise` and `command_script_scene_start` are the only
+  screenplay writes the interface can send. They forward the whole scene and the
+  revisions it was based on; IDs, locks, provenance and history remain backend-owned.
 - `script_layout` and `script_read_blocks` are pure reads of the core page layout and
   screenplay parser, so the page on screen and the PDF break in the same places.
 - `command_script_impact_proposal_preview` delegates proven-cause capture and
   provider drafting to the backend. It creates a pending propagation proposal;
   existing accept/reject commands exclusively own the writer's review decision.
-- `command_script_block_edit` forwards text and expected block revision to the
-  backend service; canonical metadata, locks and history remain backend-owned.
 
 - A command adapter must not write persistence directly.
 - Errors crossing the Tauri boundary must be deliberate and stable enough for
@@ -106,8 +101,6 @@ detail. The adapter forwards this optional projection without inventing one.
 
 The explicit `command_script_fact_proposal_analyze` command delegates one saved manual edit and one actually consumed baseline text fact to the canonical capture/provider/proposal service. It returns pending proposals only; existing explicit propagation acceptance is the sole fact write.
 
-
-`command_script_block_remove` forwards exact manual screenplay removal to the backend project-session owner and existing document projection response.
 
 `command_timeline_node_name` saves a canonical clip title using the required exact
 title read receipt and existing timeline command publication.

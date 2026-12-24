@@ -3,16 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createProject,
   deleteReference,
-  exportPdf,
+  exportScript,
   generateBatch,
   generateContent,
   generateChildren,
   getAiContext,
   getAiStatus,
   getProject,
+  importScript,
+  layoutScript,
   listModels,
   listProjects,
   listReferences,
+  readScriptBlocks,
   saveProject,
   updateAiConfig,
   updateProject,
@@ -255,22 +258,27 @@ describe('api request handling', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('uses the desktop PDF export command when Tauri transport is available', async () => {
-    const invoke = vi.fn().mockResolvedValue([37, 80, 68, 70]);
-    vi.stubGlobal('window', {
-      __TAURI__: {
-        core: { invoke },
-      },
-    });
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
+  it('exports, imports and lays out the screenplay through desktop commands', async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({ path: '/home/writer/Pilot.fdx' })
+      .mockResolvedValueOnce({ project: { name: 'Pilot' }, notices: [] })
+      .mockResolvedValueOnce({ page_count: 1, breaks: [], continued: [] })
+      .mockResolvedValueOnce([[{ kind: 'action', text: 'Rain.' }]]);
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+    const lines = [{ kind: 'action' as const, text: 'Rain.' }];
 
-    const blob = await exportPdf();
+    await expect(exportScript('fdx')).resolves.toEqual({ path: '/home/writer/Pilot.fdx' });
+    await importScript('Pilot.fountain', 'INT. CAFE - DAY');
+    await layoutScript(lines);
+    await readScriptBlocks([{ ...lines[0]!, generated: true }]);
 
-    expect(invoke).toHaveBeenCalledWith('export_pdf', undefined);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(blob.type).toBe('application/pdf');
-    await expect(blob.arrayBuffer()).resolves.toEqual(Uint8Array.from([37, 80, 68, 70]).buffer);
+    expect(invoke.mock.calls).toEqual([
+      ['script_export', { format: 'fdx' }],
+      ['script_import', { request: { file_name: 'Pilot.fountain', text: 'INT. CAFE - DAY' } }],
+      ['script_layout', { elements: lines }],
+      ['script_read_blocks', { blocks: [{ kind: 'action', text: 'Rain.', generated: true }] }],
+    ]);
   });
 
   it('uses desktop reference commands when Tauri transport is available', async () => {

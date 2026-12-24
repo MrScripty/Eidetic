@@ -9,10 +9,8 @@ This directory contains the top-level shell components that partition the Eideti
 | File/Folder                          | Description                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AppShell.svelte`                    | Primary application frame that composes the sidebar, editor/script region, right panel, and bottom timeline stack.                           |
-| `AiStatusIndicator.svelte`           | Floating AI connection status indicator positioned by the shell.                                                                             |
-| `AppToolbar.svelte`                  | Focused top toolbar surface for shell-level save/export commands.                                                                            |
-| `AppWorkspace.svelte`                | Focused central workspace switcher for script, graph, and split layouts.                                                                     |
-| `AppWorkspace.creationLifetime.ssr.test.ts` | Fresh Script/Graph/Split consumer renders, late acknowledgement failure and project-session isolation using actual controllers with native invoke fixtures. |
+| `AppToolbar.svelte` | Project name, workspace choice, AI status, find, export and view menus. |
+| `AppWorkspace.svelte` | Central area for the pages, the bible graph, or both. |
 | `BottomTimelineStack.svelte`         | Fixed-height bottom region that keeps the timeline anchored to the window bottom and conditionally stacks the character timeline beneath it. |
 | `GraphRendererWindowControls.svelte` | Projection-only launch/focus/close/status controls for the floating Bevy bible graph renderer window.                                        |
 | `GraphSelectionDetail.ssr.test.ts` | Read-only saved screenplay evidence, recorded summary distinction, exact revision custody and unavailable/empty/mismatched target rendering. |
@@ -24,7 +22,7 @@ This directory contains the top-level shell components that partition the Eideti
 | `graphWorkspaceItems.ts`             | Pure adapter from bounded bible render graph projections into graph workspace side-list rows.                                                |
 | `PanelResizer.svelte`                | Generic drag handle used for resizable in-shell panel boundaries that remain user-adjustable.                                                |
 | `Sidebar.svelte`                     | Left-side navigation and detail entry point for story/bible content.                                                                         |
-| `SplashScreen.svelte`                | Project bootstrap UI shown before a project is active.                                                                                       |
+| `SplashScreen.svelte` | Start screen: new script from a template, existing scripts, and import. |
 
 ## Problem
 
@@ -50,11 +48,14 @@ Keep the main composition in `AppShell.svelte` but isolate the bottom timeline s
 Project cards format backend Unix-second timestamps, retain compatibility with ISO dates, and display Unknown date when metadata is unavailable.
 
 ## Invariants
-- Workspace modes remain freely navigable while a screenplay creation save is
-  pending or uncertain. Project-session owners retain creation and per-block edit drafts/submissions
-  when the Script panel is absent; returning Script renders its exact retry.
-  Fresh-consumer SSR regressions qualify this state lifetime, not graphical
-  navigation or native transport execution.
+- The open script outlives the page panel, so changing workspace keeps the caret,
+  undo history and unsaved text.
+- Focus mode shows only the page. Escape and a visible button both leave it, and it
+  is never remembered between sessions.
+- The shell saves the pages on Ctrl+S, before export, when the window loses focus
+  and before it leaves a project. It asks before it leaves text that is not saved.
+- Shortcuts for clips act only when the keyboard is not in a text field. Clicking a
+  clip gives that clip the keyboard, so Delete never reaches the page.
 
 - The timeline stack is the bottom-most shell region whenever a project is open.
 - Fixed-height timeline sizing is derived from shared constants, not component-local literals.
@@ -79,9 +80,7 @@ Project cards format backend Unix-second timestamps, retain compatibility with I
 
 ## Related ADRs
 
-- None identified as of 2026-03-08.
-- Reason: this is an internal shell decomposition within the existing frontend architecture.
-- Revisit trigger: the app introduces a broader shell/layout framework or multiple shell variants.
+- `ADR-004` page editor.
 
 ## Usage Examples
 
@@ -97,8 +96,7 @@ Project cards format backend Unix-second timestamps, retain compatibility with I
 - `AppShell.svelte` is the composition root for project-active layout.
 - `AppToolbar.svelte` receives save/export/workspace callbacks from the shell
   and does not read or mutate project state directly.
-- `AppWorkspace.svelte` owns central workspace mode rendering and script-editor
-  height state.
+- `AppWorkspace.svelte` owns central workspace mode rendering.
 - `GraphWorkspacePanel.svelte` consumes backend-owned bible render graph
   projection caches and emits only transient graph selection.
 - `GraphRightInspector.svelte` reads projection caches for the right panel and

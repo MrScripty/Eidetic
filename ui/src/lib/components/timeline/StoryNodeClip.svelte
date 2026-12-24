@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { StoryNode, ContentStatus } from '$lib/timelineTypes.js';
-  import { TIMELINE } from '$lib/timelineTypes.js';
   import { timeToX, xToTime, timelineState } from '$lib/stores/timeline.svelte.js';
 
   let {
@@ -9,7 +8,7 @@
     selected,
     compact = false,
     leftBoundMs = 0,
-    rightBoundMs = TIMELINE.DURATION_MS,
+    rightBoundMs = timelineState.durationMs,
     onselect,
     onmove,
     onresize,
@@ -23,7 +22,7 @@
     compact?: boolean;
     /** Earliest allowed start_ms (end of previous node, or 0). */
     leftBoundMs?: number;
-    /** Latest allowed end_ms (start of next node, or DURATION_MS). */
+    /** Latest allowed end_ms (start of next node, or the end of the timeline). */
     rightBoundMs?: number;
     onselect: () => void;
     onmove: (startMs: number, endMs: number) => void;
@@ -86,7 +85,9 @@
     e.stopPropagation();
     onselect();
 
+    // Clip shortcuts such as Delete act here, not on the page being written.
     const target = e.currentTarget as HTMLElement;
+    target.focus({ preventScroll: true });
     target.setPointerCapture(e.pointerId);
     dragging = true;
     previewStartMs = node.time_range.start_ms;
@@ -239,14 +240,24 @@
     bladeHovering = true;
   }
 
+  function handleClipKey(event: KeyboardEvent) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    onselect();
+  }
+
   function handleBladeLeave() {
     bladeHovering = false;
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="node-clip"
+  role="button"
+  tabindex={selected ? 0 : -1}
+  aria-pressed={selected}
+  aria-label={node.name}
   data-node-id={node.id}
   class:selected
   class:locked={node.locked}
@@ -260,6 +271,7 @@
 		background: {color};
 	"
   onpointerdown={handlePointerDown}
+  onkeydown={handleClipKey}
   onpointermove={handleBladeMove}
   onpointerleave={handleBladeLeave}
   oncontextmenu={handleContextMenu}

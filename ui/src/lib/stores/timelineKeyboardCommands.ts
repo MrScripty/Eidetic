@@ -1,8 +1,8 @@
+import { deleteClip } from './clipDeletion.js';
 import { editorState, getEditorSessionGeneration } from './editor.svelte.js';
 import { notify } from './notifications.svelte.js';
 import { timelineState } from './timeline.svelte.js';
 import {
-  applyDeleteTimelineNodeCommand,
   applySplitTimelineNodeCommand,
   applyTimelineNodeRangeCommand,
   getCachedTimelineRenderProjection,
@@ -53,11 +53,7 @@ export async function deleteSelectedTimelineNodeFromKeyboard(): Promise<Timeline
   const clip = selectedTimelineClip();
   if (!clip) return 'unavailable';
 
-  const generation = getEditorSessionGeneration();
-
-  await applyDeleteTimelineNodeCommand({ node_id: clip.node_id });
-  clearSelectionIfOwned(clip.node_id, generation);
-  return 'applied';
+  return (await deleteClip(clip.node_id)) ? 'applied' : 'unavailable';
 }
 
 export async function splitSelectedTimelineNodeAtPlayhead(): Promise<TimelineKeyboardCommandResult> {

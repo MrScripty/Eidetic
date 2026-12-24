@@ -6,7 +6,6 @@ import {
 import type { ProjectionEnvelope } from '$lib/projectionTypes.js';
 import type { SelectedNodeEditorProjection } from '$lib/selectedNodeEditorTypes.js';
 import type { ServerMessage } from '$lib/serverEventTypes.js';
-import type { ScriptBlockProjection } from '$lib/scriptTypes.js';
 import {
   invalidateScriptContext,
   refreshScriptDocumentProjection,
@@ -20,10 +19,6 @@ import {
   refreshSelectedNodeEditorProjection,
   selectedNodeEditorProjectionState,
 } from './selectedNodeEditorProjection.svelte.js';
-import {
-  getSessionScriptBlockEditDraft,
-  resetSessionScriptBlockEditDrafts,
-} from './scriptBlockEditSession.svelte.js';
 import { getSessionTimelinePlacementDraft } from './timelinePlacementSession.svelte.js';
 import {
   clearPropagationProposalListProjection,
@@ -43,7 +38,6 @@ vi.mock('./scriptDocumentProjection.svelte.js', () => ({
   MAIN_SCRIPT_DOCUMENT_ID: 'script.document.main',
   invalidateScriptContext: vi.fn(),
   refreshScriptDocumentProjection: vi.fn().mockResolvedValue(undefined),
-  applyScriptBlockEditCommand: vi.fn(),
 }));
 vi.mock('./contextStackProjection.svelte.js', () => ({
   refreshCurrentContextStackProjection: vi.fn().mockResolvedValue(undefined),
@@ -114,7 +108,6 @@ let events: Events;
 let teardown: () => void;
 beforeEach(async () => {
   resetEditorState();
-  resetSessionScriptBlockEditDrafts();
   clearSelectedNodeEditorProjection();
   clearPropagationProposalListProjection();
   editorState.selectedNodeId = 'B';
@@ -127,12 +120,6 @@ beforeEach(async () => {
 afterEach(() => teardown());
 
 async function retainedWork() {
-  const draft = getSessionScriptBlockEditDraft('script.document.main', 'F');
-  draft.begin({
-    block: { id: 'F', text: 'Saved platform scene.' },
-    revision_event_id: 'F-revision',
-  } as ScriptBlockProjection);
-  draft.state.text = 'Unrelated draft: Eli pockets a brass whistle.';
   vi.mocked(getPropagationProposalListProjection).mockResolvedValue({
     version: 1,
     payload: {
@@ -152,10 +139,6 @@ async function retainedWork() {
   await refreshPropagationProposalListProjection();
   const proposal = getCachedPropagationProposalListProjection();
   return () => {
-    expect(getSessionScriptBlockEditDraft('script.document.main', 'F')).toBe(draft);
-    expect(draft.state.editing).toBe(true);
-    expect(draft.state.text).toBe('Unrelated draft: Eli pockets a brass whistle.');
-    expect(draft.state.baseRevision).toBe('F-revision');
     expect(getCachedPropagationProposalListProjection()).toBe(proposal);
     expect(proposal?.payload.proposals[0]?.status).toBe('pending');
   };
@@ -272,7 +255,7 @@ describe('canonical selected inspector event freshness', () => {
   });
 
   it.each(['generation_complete', 'node_updated'] as const)(
-    'refreshes the selected caption on %s while retaining an unrelated draft and pending proposal',
+    'refreshes the selected caption on %s while retaining a pending proposal',
     async (type) => {
       const assertRetained = await retainedWork();
       startGeneration('B');

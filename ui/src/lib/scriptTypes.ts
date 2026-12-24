@@ -1,4 +1,5 @@
-import type { CommandOutcome, ProjectionEnvelope } from './projectionTypes.js';
+import type { ChangeEventId, CommandOutcome, ProjectionEnvelope } from './projectionTypes.js';
+import type { NodeId } from './timelineTypes.js';
 
 export type ScriptDocumentId = string;
 export type ScriptSegmentId = string;
@@ -127,41 +128,10 @@ export interface ScriptDocumentProjection {
   segments: ScriptSegmentProjection[];
 }
 
-export interface SetScriptBlockCommand {
-  document_id: ScriptDocumentId;
-  document_title: string;
-  document_sort_order?: number;
-  segment_id: ScriptSegmentId;
-  source_node_id?: string | null;
-  segment_start_ms: number;
-  segment_end_ms: number;
-  segment_status: ScriptSegmentStatus;
-  segment_sort_order?: number;
-  block_id: ScriptBlockId;
-  block_kind: ScriptBlockKind;
-  text: string;
-  span_provenance?: ScriptSpanProvenance;
-  sort_order?: number;
-}
-
 export interface SetScriptLockCommand {
   lock_id: ScriptLockId;
   span_id: ScriptSpanId;
   reason: string;
-}
-
-export interface RemoveScriptBlockCommand {
-  document_id: ScriptDocumentId;
-  block_id: ScriptBlockId;
-  expected_revision_event_id: string;
-}
-
-export interface EditScriptBlockCommand {
-  document_id: ScriptDocumentId;
-  block_id: ScriptBlockId;
-  expected_revision_event_id: string;
-  text: string;
-  block_kind?: ScriptBlockKind | null;
 }
 
 export interface ScriptDocumentCommandResponse {
@@ -169,11 +139,47 @@ export interface ScriptDocumentCommandResponse {
   projection: ProjectionEnvelope<ScriptDocumentProjection>;
 }
 
-export interface CreateScriptBlockCommand {
-  document_id: ScriptDocumentId;
-  source_node_id: string;
-  expected_start_ms: number;
-  expected_end_ms: number;
+/** A saved block exactly as the editor last read it. */
+export interface SceneBlockRef {
+  block_id: ScriptBlockId;
+  revision_event_id: ChangeEventId;
+}
+
+/** An element as it should be saved. The backend assigns a missing id. */
+export interface SceneBlockDraft {
+  block_id?: ScriptBlockId;
   block_kind: ScriptBlockKind;
   text: string;
+}
+
+export interface ReviseSceneCommand {
+  document_id: ScriptDocumentId;
+  source_node_id: NodeId;
+  expected_blocks: SceneBlockRef[];
+  blocks: SceneBlockDraft[];
+}
+
+export interface StartSceneCommand extends ReviseSceneCommand {
+  new_node_id: NodeId;
+  new_node_name: string;
+  new_blocks: SceneBlockDraft[];
+}
+
+export interface ScriptElement {
+  kind: ScriptBlockKind;
+  text: string;
+}
+
+export interface ScriptPageBreak {
+  page: number;
+  element: number;
+  offset: number;
+  speaker?: string;
+}
+
+export interface ScriptLayout {
+  page_count: number;
+  breaks: ScriptPageBreak[];
+  continued: number[];
+  scenes: { element: number; page: number; eighths: number }[];
 }

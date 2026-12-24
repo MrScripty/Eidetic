@@ -2,19 +2,31 @@
 
 /* Pantograph dark grey theme */
 @theme {
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
   /* Backgrounds — Tailwind neutral scale matching Pantograph */
   --color-bg-primary: #171717;
   --color-bg-secondary: #262626;
   --color-bg-surface: #262626;
   --color-bg-elevated: #404040;
-  --color-bg-hover: #525252;
+  --color-bg-hover: #454545;
 
   /* Text */
   --color-text-primary: #e5e7eb;
-  --color-text-secondary: #9ca3af;
-  --color-text-muted: #6b7280;
+  --color-text-secondary: #b6bcc6;
+  --color-text-muted: #989fab;
   --color-text-on-light: #000000;
   --color-text-on-dark: #ffffff;
+
+  /* The script page. Blue marks AI writing, on the page and in the interface. */
+  --color-page: #f2f3f3;
+  --color-page-ink: #1b1d1f;
+  --color-page-ai: #1c5c9c;
+  --color-page-note: #5c6269;
+  --color-page-locked: #e2e4e6;
+  --color-page-match: #ffe08a;
+  --color-page-match-current: #ffb02e;
+  --color-ai: #85b9f2;
 
   /* Borders */
   --color-border-default: #404040;
@@ -116,17 +128,40 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  color-scheme: dark;
   overflow: hidden;
   background: var(--color-bg-primary);
   color: var(--color-text-primary);
-  font-family:
-    'Inter',
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.5;
+}
+
+/* Keyboard focus is always visible. The page shows its caret instead. */
+:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Scrollbar styling for dark theme */

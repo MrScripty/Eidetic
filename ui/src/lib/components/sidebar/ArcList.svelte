@@ -77,6 +77,7 @@
   }
 
   .entity-btn:hover {
+    --color-text-muted: var(--color-text-secondary);
     background: var(--color-bg-hover);
   }
 

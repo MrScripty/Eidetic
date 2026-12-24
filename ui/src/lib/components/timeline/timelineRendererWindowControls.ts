@@ -9,10 +9,10 @@ export interface TimelineRendererWindowControlState {
 }
 
 const CONTROL_LABELS: Record<TimelineRendererWindowControlAction, string> = {
-  open: 'Open timeline renderer',
-  refresh: 'Refresh timeline renderer status',
-  focus: 'Focus timeline renderer',
-  close: 'Close timeline renderer',
+  open: 'Open the timeline in its own window',
+  refresh: 'Refresh the timeline window',
+  focus: 'Bring the timeline window to the front',
+  close: 'Close the timeline window',
 };
 
 export function timelineRendererStatusLabel(status: TimelineRendererStatus | null): string {

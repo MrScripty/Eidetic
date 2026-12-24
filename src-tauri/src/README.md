@@ -45,9 +45,6 @@ crates own project state and command semantics.
 Native graph and timeline runners reserve one process-wide winit event loop. Hiding/showing the existing owner reuses it; another renderer or a terminated runner cannot create a second loop. Rejected starts return an actionable restart message through existing runner-error status instead of panicking. The main timeline remains usable. This is a bounded guard, not unified multi-window rendering.
 
 ## Invariants
-- The desktop builder registers `command_script_block_create` alongside existing
-  edit commands so an empty screenplay can be authored through the same native
-  invoke/event boundary.
 - `script_export` and `script_import` exchange whole screenplays. Export returns the
   path it wrote. Import takes the file's name and text, never a path.
 - The desktop builder registers the targeted screenplay impact preview command

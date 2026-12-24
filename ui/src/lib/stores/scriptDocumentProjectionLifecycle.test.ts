@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { setScriptBlock, setScriptLock } from '$lib/commandApi.js';
+import { reviseScene, setScriptLock } from '$lib/commandApi.js';
 import { getScriptDocumentProjection } from '$lib/projectionApi.js';
 import type { ProjectionEnvelope } from '../projectionTypes.js';
 import type { ScriptDocumentCommandResponse, ScriptDocumentProjection } from '../scriptTypes.js';
 import {
-  applyScriptBlockCommand,
+  applySceneRevision,
   applyScriptLockCommand,
   clearScriptDocumentProjection,
   getCachedScriptDocumentProjection,
@@ -13,13 +13,13 @@ import {
   refreshScriptDocumentProjection,
 } from './scriptDocumentProjection.svelte.js';
 
-vi.mock('$lib/commandApi.js', () => ({ setScriptBlock: vi.fn(), setScriptLock: vi.fn() }));
+vi.mock('$lib/commandApi.js', () => ({ reviseScene: vi.fn(), setScriptLock: vi.fn() }));
 vi.mock('$lib/projectionApi.js', () => ({ getScriptDocumentProjection: vi.fn() }));
 
 const key = { document_id: 'script.document.main' };
 const otherKey = { document_id: 'script.document.other' };
 const readMock = vi.mocked(getScriptDocumentProjection);
-const blockMock = vi.mocked(setScriptBlock);
+const sceneMock = vi.mocked(reviseScene);
 const lockMock = vi.mocked(setScriptLock);
 
 function envelope(version: number, title: string): ProjectionEnvelope<ScriptDocumentProjection> {
@@ -50,20 +50,18 @@ const operations = [
     result: (response: ScriptDocumentCommandResponse) => response.projection,
   },
   {
-    name: 'block',
+    name: 'scene',
     start: (response: Promise<ScriptDocumentCommandResponse>) => {
-      blockMock.mockReturnValueOnce(response);
-      return applyScriptBlockCommand({
-        document_id: key.document_id,
-        document_title: 'Pilot',
-        segment_id: 'segment',
-        segment_start_ms: 0,
-        segment_end_ms: 1000,
-        segment_status: 'current',
-        block_id: 'block',
-        block_kind: 'action',
-        text: 'Ada enters.',
-      });
+      sceneMock.mockReturnValueOnce(response);
+      return applySceneRevision(
+        {
+          document_id: key.document_id,
+          source_node_id: 'scene',
+          expected_blocks: [],
+          blocks: [{ block_kind: 'action', text: 'Ada enters.' }],
+        },
+        'command',
+      );
     },
     result: (response: ScriptDocumentCommandResponse) => response,
   },

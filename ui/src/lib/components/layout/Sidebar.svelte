@@ -1,6 +1,7 @@
 <script lang="ts">
   import { storyArcProjectionState } from '$lib/stores/storyArcProjection.svelte.js';
   import { PANEL } from '$lib/timelineTypes.js';
+  import SceneList from '../pages/SceneList.svelte';
   import ArcList from '../sidebar/ArcList.svelte';
   import ArcDetail from '../sidebar/ArcDetail.svelte';
   import StoryBibleTab from '../sidebar/bible/StoryBibleTab.svelte';
@@ -9,69 +10,42 @@
   import ProgressionPanel from '../sidebar/ProgressionPanel.svelte';
   import ChangeReviewPanel from '../sidebar/ChangeReviewPanel.svelte';
 
-  let { onclose }: { onclose: () => void } = $props();
-  let activeTab: 'arcs' | 'bible' | 'review' | 'ai' | 'refs' = $state('arcs');
+  type Tab = 'scenes' | 'arcs' | 'bible' | 'review' | 'refs' | 'ai';
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'scenes', label: 'Scenes' },
+    { id: 'bible', label: 'Bible' },
+    { id: 'arcs', label: 'Arcs' },
+    { id: 'review', label: 'Review' },
+    { id: 'refs', label: 'Refs' },
+    { id: 'ai', label: 'AI' },
+  ];
+  let activeTab: Tab = $state('scenes');
   let selectedArcId: string | null = $state(null);
   let showProgression = $state(false);
   let arcs = $derived(storyArcProjectionState.projection?.payload.arcs ?? []);
 
-  function switchTab(tab: 'arcs' | 'bible' | 'review' | 'ai' | 'refs') {
+  function switchTab(tab: Tab) {
     activeTab = tab;
     selectedArcId = null;
   }
 </script>
 
 <aside class="sidebar" style="width: {PANEL.SIDEBAR_WIDTH_PX}px">
-  <div class="sidebar-header">
-    <div class="tabs">
+  <div class="tabs" role="group" aria-label="Sidebar">
+    {#each tabs as { id, label } (id)}
       <button
         type="button"
         class="tab"
-        class:active={activeTab === 'arcs'}
-        onclick={() => switchTab('arcs')}
+        aria-pressed={activeTab === id}
+        onclick={() => switchTab(id)}>{label}</button
       >
-        Arcs
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === 'bible'}
-        onclick={() => switchTab('bible')}
-      >
-        Bible
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === 'review'}
-        onclick={() => switchTab('review')}
-      >
-        Review
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === 'ai'}
-        onclick={() => switchTab('ai')}
-      >
-        AI
-      </button>
-      <button
-        type="button"
-        class="tab"
-        class:active={activeTab === 'refs'}
-        onclick={() => switchTab('refs')}
-      >
-        Refs
-      </button>
-    </div>
-    <button type="button" class="close-btn" aria-label="Close sidebar" onclick={onclose}
-      >&times;</button
-    >
+    {/each}
   </div>
 
   <div class="sidebar-content">
-    {#if activeTab === 'arcs'}
+    {#if activeTab === 'scenes'}
+      <SceneList />
+    {:else if activeTab === 'arcs'}
       {#if showProgression}
         <ProgressionPanel />
         <button type="button" class="toggle-view" onclick={() => (showProgression = false)}
@@ -112,41 +86,30 @@
     overflow: hidden;
   }
 
-  .sidebar-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--color-border-subtle);
-  }
-
   .tabs {
     display: flex;
-    gap: 4px;
+    gap: 2px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--color-border-default);
   }
 
   .tab {
-    padding: 4px 12px;
+    padding: 3px 7px;
+    border: 0;
+    border-radius: 4px;
     background: none;
-    border: none;
     color: var(--color-text-secondary);
     cursor: pointer;
-    font-size: 0.85rem;
-    border-radius: 4px;
+    font-size: 0.8rem;
   }
 
-  .tab.active {
-    background: var(--color-bg-surface);
+  .tab:hover {
     color: var(--color-text-primary);
   }
 
-  .close-btn {
-    background: none;
-    border: none;
-    color: var(--color-text-muted);
-    cursor: pointer;
-    font-size: 1.2rem;
-    padding: 0 4px;
+  .tab[aria-pressed='true'] {
+    background: var(--color-bg-elevated);
+    color: var(--color-text-primary);
   }
 
   .sidebar-content {

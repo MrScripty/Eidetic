@@ -7,6 +7,8 @@ This directory records architecture decisions that affect multiple source direct
 | File/Folder | Description |
 |-------------|-------------|
 | `ADR-001-decomposition-baseline.md` | Current decision on how Eidetic will handle oversized modules while preserving stable facades. |
+| `ADR-002-standards-compliance-baseline.md` | Traceability record for the standards baseline. |
+| `ADR-004-page-editor.md` | One page editor over saved scenes, whole-scene saves, one page layout. |
 
 ## Problem
 Some decisions are too cross-cutting to live only in a single directory README, but still need durable rationale and revisit triggers.

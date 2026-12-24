@@ -1,6 +1,5 @@
 <script lang="ts">
   import { timelineState, timeToX, xToTime } from '$lib/stores/timeline.svelte.js';
-  import { TIMELINE } from '$lib/timelineTypes.js';
   import { setTimelinePlayhead } from '$lib/commandApi.js';
 
   let containerEl: HTMLDivElement | undefined = $state();
@@ -12,7 +11,7 @@
   let visible = $derived(xPos >= -12 && xPos <= timelineState.viewportWidth + 12);
 
   function clampTime(ms: number): number {
-    return Math.max(0, Math.min(ms, TIMELINE.DURATION_MS));
+    return Math.max(0, Math.min(ms, timelineState.durationMs));
   }
 
   function handlePointerDown(e: PointerEvent) {

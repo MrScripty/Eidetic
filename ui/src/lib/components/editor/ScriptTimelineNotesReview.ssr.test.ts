@@ -7,17 +7,12 @@ import {
   clearPropagationProposalListProjection,
   propagationProposalProjectionState,
 } from '$lib/stores/propagationProposalProjection.svelte.js';
-import {
-  getSessionScriptBlockEditDraft,
-  resetSessionScriptBlockEditDrafts,
-} from '$lib/stores/scriptBlockEditSession.svelte.js';
 
 beforeEach(() => {
   clearPropagationProposalListProjection();
-  resetSessionScriptBlockEditDrafts();
 });
 
-it('shows Notes evidence beside saved/proposed screenplay and explicit acceptance while retaining authored drafts and unrelated proposals', () => {
+it('shows Notes evidence beside saved/proposed screenplay and explicit acceptance while retaining unrelated proposals', () => {
   const cause = {
     dependency_id: 'generation.B.timeline_notes',
     input: { kind: 'timeline_node' as const, node_id: 'scene.B' },
@@ -58,12 +53,6 @@ it('shows Notes evidence beside saved/proposed screenplay and explicit acceptanc
       },
     ],
   };
-  const own = getSessionScriptBlockEditDraft('main', 'block.B');
-  const unrelated = getSessionScriptBlockEditDraft('main', 'block.F');
-  own.begin(segment.blocks[0]!);
-  unrelated.begin({ ...segment.blocks[0]!, block: { ...segment.blocks[0]!.block, id: 'block.F' } });
-  own.state.text = '  Own exact unsaved draft — 雨.\n\n  ';
-  unrelated.state.text = '  Unrelated exact draft — whistle.\n\n  ';
   const proposal: PropagationProposal = {
     id: 'notes.preview.B',
     action: 'patch_script_block',
@@ -137,8 +126,6 @@ it('shows Notes evidence beside saved/proposed screenplay and explicit acceptanc
   expect(body).toContain('Accept update');
   expect(body).toContain('Reject');
   expect(body).not.toContain('Unrelated proposed screenplay');
-  expect(own.state.text).toBe('  Own exact unsaved draft — 雨.\n\n  ');
-  expect(unrelated.state.text).toBe('  Unrelated exact draft — whistle.\n\n  ');
   expect(propagationProposalProjectionState.projection!.payload.proposals).toEqual([
     proposal,
     other,

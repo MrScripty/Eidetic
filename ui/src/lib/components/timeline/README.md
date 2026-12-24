@@ -34,6 +34,11 @@ Use shared exported layout constants for row and chrome budgets, keep the main t
 - The default shell height is based on the five built-in timeline tracks.
 - The timeline renders the clamped shell height it is given; it does not own the user-preferred timeline height state.
 
+- A clip takes the keyboard when it is clicked or chosen with Enter or Space, so
+  clip shortcuts never act on the page being written.
+- The timeline opens on the Scenes row, uses the project's own length, and offers the
+  native window only as one button until that window is open.
+
 ## Revisit Triggers
 - Track virtualization becomes necessary for very large projects.
 - Character/world progression returns as a backend-owned projection rather than a legacy entity-derived lane.

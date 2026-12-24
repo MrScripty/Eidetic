@@ -12,7 +12,6 @@ import {
   selectBibleRecallAnchor,
 } from './bibleRecallProjection.svelte.js';
 import { editorState, resetEditorState } from './editor.svelte.js';
-import { getSessionScriptBlockEditDraft } from './scriptBlockEditSession.svelte.js';
 import { propagationProposalProjectionState } from './propagationProposalProjection.svelte.js';
 import { selectBibleGraphNode } from './bible.svelte.js';
 
@@ -306,21 +305,7 @@ it('reports an active missing/deleted anchor without fabricating a projection', 
   expect(bibleRecallState.projection).toBeNull();
 });
 
-it('selection revokes a pending read immediately and leaves a manual edit and pending proposal intact', async () => {
-  const draft = getSessionScriptBlockEditDraft('recall-document', 'recall-block');
-  draft.begin({
-    block: {
-      id: 'recall-block',
-      segment_id: 'segment.F',
-      block_kind: 'action',
-      text: 'Saved F',
-      sort_order: 0,
-    },
-    revision_event_id: 'saved-F-write',
-    spans: [],
-    locks: [],
-  });
-  draft.state.text = '  Unsaved F — 雨\n\n';
+it('selection revokes a pending read immediately and leaves a pending proposal intact', async () => {
   propagationProposalProjectionState.projection = {
     version: 2,
     payload: {
@@ -347,9 +332,5 @@ it('selection revokes a pending read immediately and leaves a manual edit and pe
   expect(bibleRecallState.anchor).toBe('BeachHouse');
   expect(bibleRecallState.projection).toBeNull();
   invalidateBibleRecall();
-  expect(getSessionScriptBlockEditDraft('recall-document', 'recall-block')).toBe(draft);
-  expect(draft.state.text).toBe('  Unsaved F — 雨\n\n');
-  expect(draft.state.baseRevision).toBe('saved-F-write');
-  expect(draft.state.editing).toBe(true);
   expect(JSON.stringify(propagationProposalProjectionState.projection)).toBe(proposal);
 });

@@ -1,0 +1,221 @@
+@import '@fontsource/courier-prime/latin-400.css';
+@import '@fontsource/courier-prime/latin-700.css';
+@import '@fontsource/courier-prime/latin-ext-400.css';
+@import '@fontsource/courier-prime/latin-ext-700.css';
+
+/*
+ * Widths are in characters, as in crates/core/src/script/layout.rs, so a line
+ * on screen ends where it ends on paper. ScriptPages measures --c, the width of
+ * one character, because the ch unit can keep the width of a fallback font. It
+ * also narrows the outer margins when the panel is narrower than a sheet.
+ */
+.pages {
+  --c: 9.6px;
+  --left-margin: calc(15 * var(--c));
+  --right-margin: calc(10 * var(--c));
+  width: calc(60 * var(--c) + var(--left-margin) + var(--right-margin));
+  margin: 0 auto;
+  font-family: 'Courier Prime', 'Courier New', monospace;
+  font-size: var(--page-font-size, 16px);
+  line-height: 1.2;
+  color: var(--color-page-ink);
+}
+
+.pages .ProseMirror {
+  box-sizing: border-box;
+  /* At least one sheet: 66 lines of 1.2em. */
+  min-height: 79.2em;
+  padding: 4em 0 6em;
+  background: var(--color-page);
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  caret-color: var(--color-page-ink);
+  font-variant-ligatures: none;
+}
+
+.pages section {
+  position: relative;
+  scroll-margin-top: 16px;
+}
+
+.pages p.line {
+  --left: var(--left-margin);
+  --right: var(--right-margin);
+  position: relative;
+  margin: 0;
+  padding: 1.2em var(--right) 0 var(--left);
+}
+
+.pages p.scene_heading {
+  padding-top: 2.4em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.pages p.character {
+  --left: calc(var(--left-margin) + 22 * var(--c));
+  text-transform: uppercase;
+}
+
+.pages p.parenthetical {
+  --left: calc(var(--left-margin) + 16 * var(--c));
+  --right: calc(var(--right-margin) + 19 * var(--c));
+  padding-top: 0;
+}
+
+.pages p.dialogue {
+  --left: calc(var(--left-margin) + 10 * var(--c));
+  --right: calc(var(--right-margin) + 15 * var(--c));
+  padding-top: 0;
+}
+
+.pages p.transition {
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.pages p.shot {
+  text-transform: uppercase;
+}
+
+/* Notes stay in the script but never print. */
+.pages p.note {
+  color: var(--color-page-note);
+}
+
+.pages p.note::before {
+  position: absolute;
+  left: var(--left-margin);
+  top: 0.1em;
+  content: 'Note, not printed';
+  font-family: var(--font-ui);
+  font-size: 0.7em;
+}
+
+/* AI words are set in editor's blue until the writer makes them their own. */
+.pages .by-ai {
+  color: var(--color-page-ai);
+}
+
+.pages p.by-ai {
+  background: linear-gradient(var(--color-page-ai), var(--color-page-ai)) content-box no-repeat
+    calc(var(--left-margin) - 2 * var(--c) - var(--left)) 0 / 2px 100%;
+  background-clip: border-box;
+}
+
+.pages p.locked {
+  background-color: var(--color-page-locked);
+}
+
+.pages .contd {
+  user-select: none;
+}
+
+/* The writer types the words. The brackets are part of the layout. */
+.pages p.bracketed::before {
+  content: '(';
+}
+
+.pages p.bracketed::after {
+  content: ')';
+}
+
+/* A scene without a heading shows its clip's name, which never prints. */
+.pages section.unheaded::before {
+  display: block;
+  padding: 2.4em var(--right-margin) 0 var(--left-margin);
+  color: var(--color-page-note);
+  font-family: var(--font-ui);
+  font-size: 0.85em;
+  content: attr(data-name);
+}
+
+.pages section.unheaded > p.line:first-child {
+  padding-top: 0.4em;
+}
+
+.pages section.unwritten p.line:only-child::before {
+  position: absolute;
+  color: var(--color-page-note);
+  content: 'Write one line, or leave this for the AI';
+  font-weight: 400;
+  pointer-events: none;
+  text-transform: none;
+}
+
+.pages section.unwritten p.scene_heading:only-child::before {
+  content: 'INT. or EXT. location - time of day';
+}
+
+.pages section.unwritten p.note:only-child::before {
+  left: auto;
+  top: auto;
+  content: 'Note, not printed';
+}
+
+.pages .streaming {
+  display: block;
+  padding: 1.2em var(--right-margin) 0 var(--left-margin);
+  color: var(--color-page-ai);
+  white-space: pre-wrap;
+}
+
+.pages .page-break {
+  display: block;
+  margin: 1.2em calc(-1 * var(--right, 0px)) 0 calc(-1 * var(--left, 0px));
+  color: var(--color-page-ink);
+  font-weight: 400;
+  text-align: left;
+  text-transform: none;
+  user-select: none;
+  cursor: default;
+}
+
+.pages .page-end,
+.pages .page-start {
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  height: 4em;
+  padding-left: calc(var(--left-margin) + 22 * var(--c));
+}
+
+.pages .page-end {
+  border-bottom: 14px solid var(--color-bg-primary);
+  height: calc(4em + 14px);
+}
+
+.pages .page-start {
+  display: flex;
+  align-items: flex-end;
+}
+
+/* (MORE) is the next line of the speech, and the cue is the first of its page. */
+.pages .page-break.in-speech {
+  margin-top: 0;
+}
+
+.pages .in-speech .page-start {
+  height: 5.2em;
+}
+
+.pages .page-start::after {
+  position: absolute;
+  top: 1.6em;
+  right: var(--right-margin);
+  content: attr(data-page);
+}
+
+/* The line after a break starts the page, so it needs no space above. */
+.pages .page-break + p.line {
+  padding-top: 0;
+}
+
+.pages .match {
+  background: var(--color-page-match);
+}
+
+.pages .match.current {
+  background: var(--color-page-match-current);
+}

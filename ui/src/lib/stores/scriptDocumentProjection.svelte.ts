@@ -1,10 +1,4 @@
-import {
-  createScriptBlock,
-  editScriptBlock,
-  removeScriptBlock,
-  setScriptBlock,
-  setScriptLock,
-} from '$lib/commandApi.js';
+import { reviseScene, setScriptLock, startScene } from '$lib/commandApi.js';
 import { getScriptDocumentProjection } from '$lib/projectionApi.js';
 import type { CommandId, ProjectionEnvelope } from '../projectionTypes.js';
 import { shouldReplaceProjection } from './projectionCacheGuards.js';
@@ -12,11 +6,9 @@ import type {
   ScriptDocumentId,
   ScriptDocumentProjection,
   ScriptDocumentCommandResponse,
-  SetScriptBlockCommand,
+  ReviseSceneCommand,
   SetScriptLockCommand,
-  EditScriptBlockCommand,
-  RemoveScriptBlockCommand,
-  CreateScriptBlockCommand,
+  StartSceneCommand,
 } from '../scriptTypes.js';
 
 export interface ScriptDocumentProjectionKey {
@@ -126,18 +118,6 @@ export async function refreshScriptDocumentProjection(
   );
 }
 
-export async function applyScriptBlockCommand(
-  payload: SetScriptBlockCommand,
-  commandId?: CommandId,
-): Promise<ScriptDocumentCommandResponse> {
-  return runScriptProjectionRequest(
-    projectionKey({ document_id: payload.document_id }),
-    () => setScriptBlock(payload, commandId),
-    (result) => result.projection,
-    'Failed to apply script block command',
-  );
-}
-
 export async function applyScriptLockCommand(
   payload: SetScriptLockCommand,
   documentId: ScriptDocumentId,
@@ -163,43 +143,31 @@ export function invalidateScriptContext(): void {
   scriptDocumentProjectionState.contextRevision += 1;
 }
 
-export async function applyScriptBlockRemovalCommand(
-  payload: RemoveScriptBlockCommand,
-  commandId?: CommandId,
+/** Save every line of one scene. */
+export async function applySceneRevision(
+  payload: ReviseSceneCommand,
+  commandId: CommandId,
 ): Promise<ScriptDocumentCommandResponse> {
   const response = await runScriptProjectionRequest(
     projectionKey({ document_id: payload.document_id }),
-    () => removeScriptBlock(payload, commandId),
+    () => reviseScene(payload, commandId),
     (result) => result.projection,
-    'Failed to remove script block',
+    'Failed to save the scene',
   );
   invalidateScriptContext();
   return response;
 }
 
-export async function applyScriptBlockEditCommand(
-  payload: EditScriptBlockCommand,
-  commandId?: CommandId,
+/** Save one scene as two: what stays, and a new clip after it. */
+export async function applySceneStart(
+  payload: StartSceneCommand,
+  commandId: CommandId,
 ): Promise<ScriptDocumentCommandResponse> {
   const response = await runScriptProjectionRequest(
     projectionKey({ document_id: payload.document_id }),
-    () => editScriptBlock(payload, commandId),
+    () => startScene(payload, commandId),
     (result) => result.projection,
-    'Failed to save script block',
-  );
-  invalidateScriptContext();
-  return response;
-}
-
-export async function applyScriptBlockCreationCommand(
-  payload: CreateScriptBlockCommand,
-  commandId?: CommandId,
-): Promise<ScriptDocumentCommandResponse> {
-  const response = await runScriptProjectionRequest(
-    projectionKey({ document_id: payload.document_id }),
-    () => createScriptBlock(payload, commandId),
-    (result) => result.projection,
-    'Failed to write screenplay block',
+    'Failed to save the new scene',
   );
   invalidateScriptContext();
   return response;

@@ -8,14 +8,12 @@
   import {
     editorState,
     startBatchGeneration,
-    startGeneration,
     setBatchTotalCount,
     getEditorSessionGeneration,
-    setGenerationError,
   } from '$lib/stores/editor.svelte.js';
   import { zoomToRange } from '$lib/stores/timeline.svelte.js';
   import { getChildPlanListProjection } from '$lib/projectionApi.js';
-  import { generateBatch, generateChildren, generateContent, getAiContext } from '$lib/api.js';
+  import { generateBatch, generateChildren, getAiContext } from '$lib/api.js';
   import {
     applyTimelineChildrenCommand,
     applyTimelineNodeLockCommand,
@@ -24,16 +22,22 @@
     refreshSelectedNodeEditorProjection,
     selectedNodeEditorProjectionState,
   } from '$lib/stores/selectedNodeEditorProjection.svelte.js';
+  import { pages, savePages } from '$lib/pages/pageSession.svelte.js';
+  import { generateScene } from '$lib/stores/generation.js';
+  import { getSessionTimelineNotesDraft } from '$lib/stores/timelineNotesSession.svelte.js';
+  import SceneGeneration from './SceneGeneration.svelte';
+  import TimelineNotesEditor from './TimelineNotesEditor.svelte';
+  import AiPromptPreview from './AiPromptPreview.svelte';
   import BeatChildContext from './BeatChildContext.svelte';
   import BeatEditorHeader from './BeatEditorHeader.svelte';
   import TimelinePlacementEditor from './TimelinePlacementEditor.svelte';
   import TimelineTitleEditor from './TimelineTitleEditor.svelte';
   import TimelineSiblingReorderEditor from './TimelineSiblingReorderEditor.svelte';
   import TimelineArcAssignmentEditor from './TimelineArcAssignmentEditor.svelte';
-  import BeatNotesPanel from './BeatNotesPanel.svelte';
   import BeatPlanningActions from './BeatPlanningActions.svelte';
   import ChildPlanReview from './ChildPlanReview.svelte';
   import { createChildPlanReview } from './childPlanReview.svelte.js';
+  import { sceneAuthor } from '$lib/pages/scriptScenes.js';
   import { beatContentStatusLabel } from './beatEditorStatus.js';
   import { createContextRequestLifecycle } from './contextRequestLifecycle.js';
   import './beatEditor.css';
@@ -94,7 +98,22 @@
       : null,
   });
   let childLevelName = $derived(selectedProjection?.child_level ?? null);
-  let selectedNotes = $derived(selectedProjectionNode?.notes ?? '');
+  let noteDraft = $derived(
+    selectedProjectionNode ? getSessionTimelineNotesDraft(selectedProjectionNode) : null,
+  );
+  let hasNote = $derived(
+    (
+      (noteDraft?.state.base ? noteDraft.state.notes : selectedProjectionNode?.notes) ?? ''
+    ).trim() !== '',
+  );
+  let writing = $derived(
+    editorState.streamingNodeId !== null || editorState.batchParentNodeId !== null,
+  );
+  let error = $derived(
+    editorState.lastGenerationNodeId === editorState.selectedNodeId
+      ? editorState.generationError
+      : null,
+  );
 
   $effect(() => {
     if (
@@ -194,8 +213,13 @@
     return node != null && node.id === editorState.selectedNodeId;
   }
 
-  function selectedNodeHasNotes(): boolean {
-    return selectedNotes.trim().length > 0;
+  /** The model reads the saved note, so a note still being typed is saved first. */
+  async function saveNote(): Promise<boolean> {
+    if (!noteDraft) return false;
+    const { state } = noteDraft;
+    if (!state.busy && state.base && state.notes !== state.base.notes) await noteDraft.apply();
+    while (state.busy) await new Promise((resolve) => setTimeout(resolve, 50));
+    return !state.error && !state.uncertain;
   }
 
   function selectedNodeIsLocked(): boolean {
@@ -226,9 +250,13 @@
 
   let renderNode = $derived(selectedNodeForRender());
 
-  let selectedNodeStatusLabel = $derived(
-    beatContentStatusLabel(renderNode?.content.status ?? 'Empty'),
-  );
+  let selectedNodeStatusLabel = $derived.by(() => {
+    const status = renderNode?.content.status ?? 'Empty';
+    const scene = pages.scenes.find((item) => item.nodeId === editorState.selectedNodeId);
+    return scene?.written && status !== 'Generating'
+      ? `Written by ${sceneAuthor(scene)}`
+      : beatContentStatusLabel(status);
+  });
 
   $effect(() => {
     const nodeId = editorState.selectedNodeId;
@@ -283,26 +311,25 @@
 
   async function handleGenerate() {
     if (!editorState.selectedNodeId || !selectedNodeIsReady()) return;
-    if (selectedNodeIsLocked() || !selectedNodeHasNotes()) return;
-    if (isGenerating) return;
+    if (selectedNodeIsLocked() || !hasNote || writing) return;
+    const nodeId = editorState.selectedNodeId;
+    if (!(await saveNote()) || editorState.selectedNodeId !== nodeId) return;
 
     if (hasChildren) {
       startBatchGeneration(editorState.selectedNodeId);
-      const result = await generateBatch(editorState.selectedNodeId);
-      setBatchTotalCount(result.child_count);
+      try {
+        if (!(await savePages())) throw new Error('Your latest changes are not saved yet.');
+        const result = await generateBatch(nodeId);
+        setBatchTotalCount(result.child_count);
+      } catch (error) {
+        editorState.batchParentNodeId = null;
+        editorState.generationError =
+          error instanceof Error ? error.message : 'The AI did not start.';
+      }
       return;
     }
 
-    startGeneration(editorState.selectedNodeId);
-    const nodeId = editorState.selectedNodeId;
-    const session = getEditorSessionGeneration();
-    try {
-      await generateContent(nodeId);
-    } catch (error) {
-      if (session === getEditorSessionGeneration()) {
-        setGenerationError(nodeId, error instanceof Error ? error.message : 'Generation refused');
-      }
-    }
+    await generateScene(editorState.selectedNodeId);
   }
 
   async function handleGenerateChildren() {
@@ -318,41 +345,32 @@
 </script>
 
 <div class="beat-editor">
-  {#if renderNode}
+  {#if renderNode && selectedProjectionNode}
     {@const node = renderNode}
     <BeatEditorHeader
       {node}
       statusLabel={selectedNodeStatusLabel}
-      {isGenerating}
-      {hasChildren}
       {childLevelName}
       ontogglelock={handleToggleLock}
-      ongenerate={handleGenerate}
       onaddchild={handleAddChild}
       {creatingChild}
     />
-
-    {#if selectedProjectionNode}
-      <TimelineTitleEditor node={selectedProjectionNode} />
-      <TimelinePlacementEditor node={selectedProjectionNode} />
-      <TimelineArcAssignmentEditor node={selectedProjectionNode} />
-      <TimelineSiblingReorderEditor node={selectedProjectionNode} />
-    {/if}
-
     {#if childCreateError}<p role="alert">{childCreateError}</p>{/if}
 
-    {#if isChildNode && parentNode}
-      <BeatChildContext
-        {node}
-        selectedNodeId={editorState.selectedNodeId}
-        {parentNode}
-        {siblingNodes}
-        {currentNodeIndex}
-        {adjacentParents}
-        onnavigate={navigateNode}
-        onselectnode={selectNode}
-      />
-    {/if}
+    <div>
+      <TimelineNotesEditor node={selectedProjectionNode} />
+    </div>
+    <SceneGeneration
+      {hasNote}
+      locked={node.locked}
+      generating={isGenerating}
+      busyElsewhere={writing && !isGenerating}
+      {childLevelName}
+      {hasChildren}
+      tokenCount={editorState.streamingTokenCount}
+      {error}
+      ongenerate={() => void handleGenerate()}
+    />
 
     {#if childLevelName}
       <BeatPlanningActions
@@ -378,19 +396,37 @@
       onclose={childPlanReview.close}
     />
 
-    <BeatNotesPanel
-      {node}
-      {isGenerating}
-      streamingTokenCount={editorState.streamingTokenCount}
-      generationError={editorState.generationError}
-      {nodeContext}
-      {contextLoading}
-      editorNode={selectedProjection!.node!}
-      onrefreshcontext={refreshContext}
+    {#if isChildNode && parentNode}
+      <details>
+        <summary>Neighbouring clips</summary>
+        <BeatChildContext
+          {node}
+          selectedNodeId={editorState.selectedNodeId}
+          {parentNode}
+          {siblingNodes}
+          {currentNodeIndex}
+          {adjacentParents}
+          onnavigate={navigateNode}
+          onselectnode={selectNode}
+        />
+      </details>
+    {/if}
+
+    <details>
+      <summary>Name, timing and arcs</summary>
+      <TimelineTitleEditor node={selectedProjectionNode} />
+      <TimelinePlacementEditor node={selectedProjectionNode} />
+      <TimelineArcAssignmentEditor node={selectedProjectionNode} />
+      <TimelineSiblingReorderEditor node={selectedProjectionNode} />
+    </details>
+
+    <AiPromptPreview
+      notes={node.content.notes}
+      context={nodeContext}
+      loading={contextLoading}
+      onrefresh={refreshContext}
     />
   {:else}
-    <div class="empty-state">
-      <p>Select a node on the timeline to edit</p>
-    </div>
+    <p class="empty-state">Choose a scene on the page or a clip on the timeline.</p>
   {/if}
 </div>

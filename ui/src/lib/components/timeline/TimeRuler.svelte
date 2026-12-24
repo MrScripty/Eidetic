@@ -1,6 +1,6 @@
 <script lang="ts">
   import { TIMELINE, formatTime } from '$lib/timelineTypes.js';
-  import { timeToX, xToTime } from '$lib/stores/timeline.svelte.js';
+  import { timelineState, timeToX, xToTime } from '$lib/stores/timeline.svelte.js';
   import { setTimelinePlayhead } from '$lib/commandApi.js';
 
   let {
@@ -18,7 +18,9 @@
     const rect = target.getBoundingClientRect();
     const localX = e.clientX - rect.left;
     const timeMs = xToTime(localX + offsetX);
-    void setTimelinePlayhead(Math.max(0, Math.min(timeMs, TIMELINE.DURATION_MS))).catch(() => {});
+    void setTimelinePlayhead(Math.max(0, Math.min(timeMs, timelineState.durationMs))).catch(
+      () => {},
+    );
   }
 
   /** Generate tick marks at sensible intervals based on zoom level. */
