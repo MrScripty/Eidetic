@@ -1,7 +1,8 @@
 # Agent Story Memory Plan
 
-Status: 2026-12-24. Steps 1 to 5 of the order of work are built. No model has been
-run against them, so nothing here says how well one uses the tools or writes.
+Status: 2026-12-24. Steps 1 to 5 of the order of work are built. So is step 6, except
+story order, which waits for a decision on how flashbacks and dreams are marked. No
+model has been run, so nothing here says how well one uses the tools or writes.
 
 ## Goal
 
@@ -213,6 +214,10 @@ Interface details that matter for small models:
   settle with their text. Outlines still use the first 200 bible nodes.
 - **Step 5.** The `eidetic-story-mcp` program. It only reads unless started with
   `--allow-writes`.
+- **Step 6, without story order.** The writer answers questions, corrects what a scene
+  decided, has every missing scene written, and sees which scenes may no longer fit.
+  Screenshots and what was not checked are in
+  [the fill-in report](../../reports/fill-in-2026-12-24.md).
 
 Changes from the design above, and why:
 
@@ -231,6 +236,14 @@ Changes from the design above, and why:
 - MCP is written by hand, about 160 lines. The protocol dropped its handshake in
   2026-07-28, and older clients still use it, so both are answered.
 - Traces are kept in full for the latest 50 runs.
+- There is one notice for a scene that may no longer fit. Story facts and the older
+  screenplay, note and bible causes share it. Only what the writer changed counts, so
+  the AI filling a scene does not put its neighbours in doubt. What that scene
+  settles still can.
+- A run over many scenes writes scenes in story order. It leaves a scene that holds
+  only the writer's lines alone unless they ask, because it may be finished.
+- A local model's context size is read from its server. The writer sets a size only
+  when the server does not give one.
 
 ## How a scene is written
 
