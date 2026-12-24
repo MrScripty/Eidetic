@@ -177,7 +177,7 @@ where
     #[cfg(test)]
     if let Some(probe) = &probe {
         let extended_error_code = match &insert {
-            Err(rusqlite::Error::SqliteFailure(error, _)) => Some(error.extended_code),
+            Err(rusqlite::Error::SqliteFailure(error, _)) => Some(error.extended_code.get()),
             _ => None,
         };
         let _ = probe

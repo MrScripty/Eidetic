@@ -362,7 +362,11 @@ Saved-project listings read modification metadata from project.db, so editing an
 
 ## Dependencies
 **Internal:** `eidetic-core`, `project_service.rs`, `command_service.rs`, `projection_service.rs`, `ai_backends/`, `sqlite.rs`, `history_store.rs`, `bible_graph_schema.rs`, `bible_graph_store.rs`, `bible_graph_field_store.rs`, `bible_graph_edge_store.rs`, `bible_graph_command.rs`, `object_field_command.rs`, `revision_projection.rs`.
-**External:** `tokio`, `rusqlite`, `yrs`, `reqwest`.
+**External:** `tokio`, `rusqlite`, `yrs`, `reqwest`, `pumas-library`.
+
+`pumas-library` comes from a Pumas release tag. Both crates link one SQLite, so
+the `rusqlite` version follows the one that release uses; see
+`docs/dependency-governance.md`.
 
 ## Related ADRs
 - `ADR-001` decomposition baseline for oversized server modules.

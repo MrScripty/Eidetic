@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      EIDETIC_FETCH_PUMAS: "1"
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -66,10 +65,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
-      - name: Prepare pinned dependency and UI assets
+      - name: Prepare UI assets
         timeout-minutes: 5
         run: |
-          scripts/prepare-pumas-dependency.sh
           cargo metadata --locked --all-features --format-version 1 > "${RUNNER_TEMP}/eidetic-cargo-metadata.json"
           python3 scripts/check-onnx-no-download.py "${RUNNER_TEMP}/eidetic-cargo-metadata.json"
           python3 -m unittest discover -s scripts -p 'test_check_onnx_no_download.py' -v
@@ -92,7 +90,7 @@ jobs:
           if shutil.disk_usage('.').free < 6 * 1024**3:
               raise SystemExit('Below 6 GiB free workspace disk floor')
           PY
-          # Pumas a94fd920 loads separately provisioned SDKs and never downloads ONNX.
+          # Pumas loads separately provisioned SDKs and never downloads ONNX.
           # The resolved feature union was checked before any compilation.
           unset ORT_SKIP_DOWNLOAD ORT_LIB_LOCATION ORT_DYLIB_PATH DOCS_RS
           cargo build --locked -p eidetic-desktop --bin eidetic-desktop

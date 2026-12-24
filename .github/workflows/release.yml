@@ -10,7 +10,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  EIDETIC_FETCH_PUMAS: "1"
   EIDETIC_REQUIRE_DEPENDENCY_TOOLS: "1"
 
 defaults:
@@ -70,9 +69,6 @@ jobs:
           cargo install cargo-audit --locked
           cargo install cargo-deny --locked
           cargo install cargo-machete --locked
-
-      - name: Prepare Pumas dependency
-        run: scripts/prepare-pumas-dependency.sh
 
       - name: Dependency checks
         run: scripts/check-dependencies.sh

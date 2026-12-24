@@ -16,7 +16,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  EIDETIC_FETCH_PUMAS: "1"
 
 defaults:
   run:
@@ -52,9 +51,6 @@ jobs:
         with:
           toolchain: 1.92.0
           components: clippy,rustfmt
-
-      - name: Prepare Pumas dependency
-        run: scripts/prepare-pumas-dependency.sh
 
       - name: Verify no native ONNX download features before building
         run: |
