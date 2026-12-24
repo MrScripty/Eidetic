@@ -1,7 +1,7 @@
 # Agent Story Memory Plan
 
-Status: 2026-12-24. Design accepted for a first build; no model has been run
-against it.
+Status: 2026-12-24. Steps 1, 2, 3 and 5 of the order of work are built. No model
+has been run against them, so nothing here says how well one uses the tools.
 
 ## Goal
 
@@ -57,7 +57,8 @@ From outside research (details and caveats in the research notes below):
 1. **The model never walks the graph.** Code resolves names, time and
    relationships. The model asks about people, things and scenes by name.
 2. **Every read says when.** Reads take a scene, and return what is true as that
-   scene begins. Later facts are never returned as current.
+   scene begins. Later facts are never returned as current. They appear apart,
+   under "Settled later", so a scene neither contradicts nor reveals them.
 3. **The brief comes first.** Code assembles what a scene needs and puts it in
    the prompt. Tools are for follow-up questions, so a model that never calls a
    tool still does acceptable work.
@@ -65,6 +66,8 @@ From outside research (details and caveats in the research notes below):
    afterwards. Extraction is only for text the writer wrote or imported.
 5. **The writer outranks the AI.** An AI fact cannot replace a writer's fact.
    Writer facts that disagree become a question for the writer.
+   What the AI invents still counts: other scenes see it at once, marked as the
+   AI's, until the writer replaces it.
 6. **Mistakes are recoverable.** Every tool error says what was wrong and what to
    send instead, and goes back to the model.
 
@@ -95,8 +98,9 @@ revision history.
 | `object_node_id` or `value_text` | What it says |
 | `negated` | "Does not have", "does not know" |
 | `holder_node_id`, `stance` | Null for what is true; otherwise who `believes`, `claims` or `intends` it |
-| `from_scene_id`, `from_order` | Where it starts; null means true from the start |
-| `until_scene_id` | Where it stops, when that is stated |
+| `from_scene`, `from_order` | Where it starts; null means true from the start |
+| `until_scene` | Where it stops, when that is stated |
+| `stated_scene` | Where the script says it, which can be later than where it starts |
 | `source` | `writer`, `ai` or `imported` |
 | `evidence` | Script blocks or bible field that support it |
 | `status` | `current`, `question` or `retired` |
@@ -108,7 +112,15 @@ Starting kinds: `location`, `holds`, `life`, `health`, `restraint`, `condition`,
   value per subject: a later one replaces the earlier.
 - An object has one holder at a time.
 - `event` records something that happened once and is never "current state".
-- Passing moods and postures are not facts and are refused.
+- Passing moods and postures are not facts. The AI's are refused; the writer may
+  record what they like.
+
+Where a fact starts and where it is stated are different. A line in scene 30 can
+show that two people were always brothers. That fact is current from scene 1.
+
+Scene columns hold the scene's lasting number, which is also its handle, so a
+move or a save never breaks a fact. A deleted scene takes its facts out of every
+answer. An AI fact goes with the scene that states it; a writer's fact does not.
 
 Existing baseline fields and timed snapshots stay where they are and are read
 through the same resolver. An unknown story time must return the baseline and say
@@ -116,8 +128,8 @@ so, never hide it.
 
 ### Receipts
 
-Each written scene records the facts it was given and the facts it set. When a
-fact changes, the scenes to look at are those where the value *entering the scene*
+Each written scene records the facts it was given. The facts it set are those
+that start in it, so they are not stored twice. When a fact changes, the scenes to look at are those where the value *entering the scene*
 differs before and after, stopping where the two agree again. For scenes the
 writer wrote, the link is the people and things they name.
 
@@ -131,8 +143,8 @@ agent loop and any outside agent. The tools are thin wrappers over it.
 | `scene_brief` | `scene` | Where and when, who is present and their state, what they know or wrongly believe, open threads, the writer's lines, the scenes either side |
 | `look_up` | `about` (1-3 names), `scene`, optional `kind` | Current facts, each with its handle and since when; up to 12, then a count |
 | `find_in_script` | `words`, `scene`, optional `include_later` | Up to 5 passages with scene and line |
-| `read_scene` | `scene` | The text of one scene |
-| `record_facts` | `scene`, `facts` (1-10) | Per fact: saved, already known, replaced, or refused with the reason |
+| `read_scene` | `scene`, optional `from_line` | The text of one scene, in parts when it is long |
+| `record_facts` | `scene`, `facts` (1-10), each with an optional `since` | Per fact: saved, already known, a question for the writer, or refused with the reason |
 | `scenes_affected` | `fact` | Scenes where the change matters, with old and new value |
 
 Each workflow gets only the tools it needs. A writer gets the four reads; a
@@ -162,6 +174,8 @@ Interface details that matter for small models:
   a short notice, not the same data. Limit consecutive errors, total calls, tokens
   and wall-clock time, and support cancelling.
 - When the budget ends, the scene is still written from the brief.
+- A server that cannot parse what the model wrote twice in a row is asked for
+  plain JSON from then on. This rewrites the history once.
 - The trace keeps the prompt, raw output, model identity, tokens and timing.
 
 ## Writing a scene
@@ -187,6 +201,44 @@ Interface details that matter for small models:
    outside agents use the real implementation.
 6. Interface: a scene's facts, the questions waiting for the writer, and story
    order.
+
+## Built, and where it differs
+
+- **Step 1.** `story_facts`, story order and one rule for what is true. The hidden
+  baseline is fixed in generation.
+- **Step 2.** `story_memory` in `eidetic-server`: brief, tools and app services.
+- **Step 3.** `agent_loop`. The 12 old tools, their harness and the graph proposals
+  are gone. Their tables and history still open.
+- **Step 5.** The `eidetic-story-mcp` program. It only reads unless started with
+  `--allow-writes`.
+
+Changes from the design above, and why:
+
+- Facts use scene numbers and not node ids. The number is the handle a model
+  sees, and the project save deletes and re-inserts every node.
+- `scene_brief` and `look_up` list later facts under their own heading. The first
+  design left them out, so a scene could contradict one without any warning.
+- An AI fact that disagrees with an active writer's fact becomes a question even
+  when it starts in a later scene. The AI therefore cannot move a character whose
+  place the writer set until the writer accepts it or gives the fact an end. This
+  is the strict reading of rule 5, and the writer may find it too strict.
+- An AI fact is refused if the same fact changed since the agent last read it.
+- Text search uses SQLite's FTS5, which is already in the build.
+- MCP is written by hand, about 200 lines. The protocol dropped its handshake in
+  2026-07-28, and older clients still use it, so both are answered.
+- Traces are kept in full for the latest 50 runs.
+
+## What step 4 needs
+
+- Call `story_memory::service::scene_brief` for the prompt, in place of the first
+  200 bible nodes.
+- Save the scene's text, its facts and its receipt in one change. The functions in
+  `record.rs` each open their own change today. `record_receipt_in_transaction`
+  is ready to share one; recording facts needs the same split.
+- When a scene is written again, retire the facts the AI stated in it before.
+  Nothing does this yet, so an abandoned plan would stay true.
+- Start agent runs through the backend task supervisor, so that closing the
+  project stops them.
 
 ## How we will know
 
