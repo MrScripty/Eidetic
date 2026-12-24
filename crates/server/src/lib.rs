@@ -104,6 +104,7 @@ pub mod state;
 pub(crate) mod story_arc_command;
 pub(crate) mod story_arc_lineage;
 pub(crate) mod story_arc_store;
+pub mod story_memory;
 pub(crate) mod timeline_affect_overlay;
 mod timeline_arc_assignment_history;
 mod timeline_arc_membership;

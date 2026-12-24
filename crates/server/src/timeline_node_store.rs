@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS node_arcs (
 );
 "#;
 
+pub(crate) fn create_schema(conn: &Connection) -> Result<(), HistoryStoreError> {
+    conn.execute_batch(TIMELINE_NODE_SCHEMA_SQL)?;
+    Ok(())
+}
+
 type StoryNodeRow = (
     String,
     Option<String>,
